@@ -1,0 +1,223 @@
+//! The privileged core: resolve AMFIRequirementsManager's layout in our own
+//! process, then attach to amfid and read/write the one gate byte that makes it
+//! honour the code-requirements preference. Proven read-only by the spike; the
+//! only write is a single BOOL into a malloc'd heap object (no code patching,
+//! so `vm.cs_system_enforcement` is irrelevant).
+
+use crate::err::Result;
+use crate::sys::*;
+use crate::{bail, ensure};
+use std::process::Command;
+
+const FRAMEWORK: &str =
+    "/System/Library/PrivateFrameworks/AppleMobileFileIntegrity.framework/AppleMobileFileIntegrity";
+const MANAGER_CLASS: &str = "AMFIRequirementsManager";
+const UNSUPPORTED: &str = "this macOS build is not supported (amfid layout changed)";
+
+/// Offsets and addresses resolved once, in this process, from the live ObjC
+/// runtime — never hardcoded. A layout change is an error, not a wild write.
+pub struct Layout {
+    class: Class,
+    pub off_restricted: u64,
+    pub off_unsafe: u64,
+    pub off_internal: u64,
+    slot: u64,
+    pac: u64,
+}
+
+impl Layout {
+    pub fn resolve() -> Result<Layout> {
+        unsafe {
+            if dlopen(cstr(FRAMEWORK).as_ptr(), RTLD_NOW).is_null() {
+                bail!("dlopen AppleMobileFileIntegrity failed");
+            }
+            let class = objc_getClass(cstr(MANAGER_CLASS).as_ptr());
+            ensure!(!class.is_null(), "class {MANAGER_CLASS} not found — {UNSUPPORTED}");
+            let off_restricted = ivar_offset(class, "_restrictedRequirement")?;
+            let off_unsafe = ivar_offset(class, "_allowUnsafeDynamicLinking")?;
+            let off_internal = ivar_offset(class, "_isRunningInternalBuild")?;
+
+            let local = msg_send0(class as id, sel_registerName(cstr("sharedManager").as_ptr()));
+            ensure!(!local.is_null(), "+[{MANAGER_CLASS} sharedManager] returned nil");
+            let slot = singleton_slot(class, local)?;
+
+            Ok(Layout { class, off_restricted, off_unsafe, off_internal, slot, pac: pac_mask() })
+        }
+    }
+}
+
+unsafe fn ivar_offset(class: Class, name: &str) -> Result<u64> {
+    let iv = class_getInstanceVariable(class, cstr(name).as_ptr());
+    ensure!(!iv.is_null(), "ivar {name} not found — {UNSUPPORTED}");
+    Ok(ivar_getOffset(iv) as u64)
+}
+
+/// Decode `+[AMFIRequirementsManager sharedManager]` and return the static slot
+/// it loads the singleton out of, identified by matching the singleton this
+/// process just built. The slot lives in the dyld shared cache at the same VA
+/// in every process (confirmed across arch), so amfid's singleton is at the
+/// same address this resolves.
+unsafe fn singleton_slot(class: Class, local: id) -> Result<u64> {
+    let sel = sel_registerName(cstr("sharedManager").as_ptr());
+    let m = class_getClassMethod(class, sel);
+    ensure!(!m.is_null(), "no +sharedManager method — {UNSUPPORTED}");
+    let code = method_getImplementation(m) as *const u32;
+
+    let mut page = [0u64; 32];
+    let mut have = [false; 32];
+    let mut found = 0u64;
+    for i in 0..64isize {
+        let w = *code.offset(i);
+        if (w & 0x9F00_0000) == 0x9000_0000 {
+            // ADRP Xd, #imm
+            let rd = (w & 0x1F) as usize;
+            let mut imm: i64 = ((((w >> 5) & 0x7FFFF) << 2) | ((w >> 29) & 3)) as i64;
+            if imm & (1 << 20) != 0 {
+                imm -= 1 << 21;
+            }
+            let pc = code.offset(i) as u64;
+            page[rd] = (pc & !0xFFF).wrapping_add((imm << 12) as u64);
+            have[rd] = true;
+        } else if (w & 0xFFC0_0000) == 0xF940_0000 {
+            // LDR Xt, [Xn, #imm12*8]
+            let rn = ((w >> 5) & 0x1F) as usize;
+            if !have[rn] {
+                continue;
+            }
+            let slot = page[rn].wrapping_add((((w >> 10) & 0xFFF) * 8) as u64);
+            if read_u64(mach_task_self_, slot) == Some(local as u64) {
+                found = slot;
+            }
+        } else if w == 0xD65F_0FFF || w == 0xD65F_03C0 {
+            break; // retab / ret
+        }
+    }
+    ensure!(found != 0, "could not find singleton slot in +sharedManager — {UNSUPPORTED}");
+    Ok(found)
+}
+
+/// An attached, validated handle to the live amfid.
+pub struct Amfid {
+    task: mach_port_t,
+    pid: pid_t,
+    manager: u64,
+}
+
+impl Amfid {
+    pub fn pid(&self) -> pid_t {
+        self.pid
+    }
+
+    /// Find amfid (starting it if needed), take its task port, locate and
+    /// validate its AMFIRequirementsManager singleton.
+    pub fn attach(layout: &Layout) -> Result<Amfid> {
+        let pid = ensure_amfid()?;
+        let mut task: mach_port_t = 0;
+        let kr = unsafe { task_for_pid(mach_task_self_, pid, &mut task) };
+        if kr != KERN_SUCCESS {
+            bail!(
+                "task_for_pid({pid}): {}\n       needs root and SIP debugging restrictions off \
+                 (csrutil disable, or `csrutil enable --without debug`)",
+                mach_err(kr)
+            );
+        }
+
+        let mut remote = unsafe { read_u64(task, layout.slot) }
+            .ok_or_else(|| crate::err::Error("cannot read singleton slot in amfid".into()))?;
+        if remote == 0 {
+            // amfid is up but has not validated anything yet; nudge it.
+            poke_amfid();
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            remote = unsafe { read_u64(task, layout.slot) }.unwrap_or(0);
+        }
+        ensure!(remote != 0, "amfid has not created its {MANAGER_CLASS} yet");
+        let manager = remote & layout.pac;
+
+        // An ObjC object here, not a stale word: its isa's class bits must match.
+        let remote_isa = unsafe { read_u64(task, manager) }
+            .ok_or_else(|| crate::err::Error("cannot read manager isa".into()))?;
+        ensure!(
+            (remote_isa & ISA_CLASS_MASK) == (layout.class as u64 & ISA_CLASS_MASK),
+            "object in amfid is not an {MANAGER_CLASS} — {UNSUPPORTED}"
+        );
+
+        let amfid = Amfid { task, pid, manager };
+        // Both BOOL ivars must actually read as booleans.
+        ensure!(
+            amfid.gate(layout)? <= 1 && amfid.unsafe_linking(layout)? <= 1,
+            "{MANAGER_CLASS} ivars do not read as booleans — {UNSUPPORTED}"
+        );
+        Ok(amfid)
+    }
+
+    fn byte(&self, off: u64) -> Result<u8> {
+        unsafe { read_u8(self.task, self.manager + off) }
+            .ok_or_else(|| crate::err::Error("amfid disappeared during read".into()))
+    }
+
+    /// `_isRunningInternalBuild` — the gate that makes amfid read the preference.
+    pub fn gate(&self, l: &Layout) -> Result<u8> {
+        self.byte(l.off_internal)
+    }
+
+    pub fn unsafe_linking(&self, l: &Layout) -> Result<u8> {
+        self.byte(l.off_unsafe)
+    }
+
+    /// The pointer value of `_restrictedRequirement`; changes when amfid adopts
+    /// a new requirement, which is how adoption is confirmed.
+    pub fn restricted_requirement(&self, l: &Layout) -> Result<u64> {
+        unsafe { read_u64(self.task, self.manager + l.off_restricted) }
+            .ok_or_else(|| crate::err::Error("amfid disappeared during read".into()))
+    }
+
+    /// Write one byte into the manager, reading it back to confirm. Never writes
+    /// what is already there.
+    pub fn set_gate(&self, l: &Layout, value: u8) -> Result<()> {
+        let addr = self.manager + l.off_internal;
+        if self.byte(l.off_internal)? == value {
+            return Ok(());
+        }
+        let kr = unsafe { mach_vm_write(self.task, addr, &value as *const u8 as usize, 1) };
+        ensure!(kr == KERN_SUCCESS, "write to amfid failed: {}", mach_err(kr));
+        ensure!(self.byte(l.off_internal)? == value, "gate write did not take");
+        Ok(())
+    }
+}
+
+impl Drop for Amfid {
+    fn drop(&mut self) {
+        if self.task != 0 {
+            unsafe { mach_port_deallocate(mach_task_self_, self.task) };
+        }
+    }
+}
+
+/// Validating this ad-hoc signed binary forces the kernel to ask amfid, which
+/// both starts it and makes it build the singleton.
+fn poke_amfid() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = Command::new(exe).arg("--nop").status();
+    }
+}
+
+fn ensure_amfid() -> Result<pid_t> {
+    if let Some(pid) = find_amfid() {
+        return Ok(pid);
+    }
+    poke_amfid();
+    if let Some(pid) = find_amfid() {
+        return Ok(pid);
+    }
+    // Last resort: ask launchd to start it, then wait for it to appear.
+    let _ = Command::new("/bin/launchctl")
+        .args(["kickstart", "system/com.apple.MobileFileIntegrity"])
+        .status();
+    for _ in 0..50 {
+        if let Some(pid) = find_amfid() {
+            return Ok(pid);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    bail!("amfid is not running and could not be started");
+}

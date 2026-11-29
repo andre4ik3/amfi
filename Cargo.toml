@@ -1,0 +1,21 @@
+[package]
+name = "amfi"
+version = "0.1.0"
+edition = "2021"
+description = "Allowlist ad-hoc signed binaries to carry Apple-private entitlements, via an amfid policy daemon"
+license = "MIT"
+rust-version = "1.96"
+
+[[bin]]
+name = "amfi"
+path = "src/main.rs"
+
+[dependencies]
+# Intentionally none. This runs as root and pokes amfid's heap; every dependency
+# would be code running in that trust boundary. All OS surface is raw FFI to
+# system libraries (libSystem, libobjc, Security, CoreFoundation).
+
+[profile.release]
+opt-level = 2
+strip = true
+panic = "abort"

@@ -1,0 +1,57 @@
+//! amfi — allowlist ad-hoc signed binaries to carry Apple-private entitlements.
+
+mod amfid;
+mod err;
+mod sys;
+
+use err::Result;
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let cmd = args.get(1).map(String::as_str).unwrap_or("help");
+
+    // The amfid poke: validating this ad-hoc signed binary starts amfid and
+    // makes it build its singleton. Must stay first and do nothing else.
+    if cmd == "--nop" {
+        return;
+    }
+
+    let result = match cmd {
+        "probe" => probe(),
+        "help" | "-h" | "--help" => {
+            usage();
+            Ok(())
+        }
+        other => {
+            eprintln!("amfi: unknown command '{other}'\n");
+            usage();
+            std::process::exit(2);
+        }
+    };
+
+    if let Err(e) = result {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn usage() {
+    eprintln!(
+        "usage: amfi <command>\n\
+         \n\
+           probe             read amfid's policy state (diagnostic; needs root)\n\
+         \n\
+         (more commands land as the tool is built out)"
+    );
+}
+
+/// Read-only diagnostic: resolve the layout, attach amfid, report its state.
+fn probe() -> Result<()> {
+    let layout = amfid::Layout::resolve()?;
+    let amfid = amfid::Amfid::attach(&layout)?;
+    println!("amfid pid                     {}", amfid.pid());
+    println!("_isRunningInternalBuild       {}", amfid.gate(&layout)?);
+    println!("_allowUnsafeDynamicLinking    {}", amfid.unsafe_linking(&layout)?);
+    println!("_restrictedRequirement        {:#x}", amfid.restricted_requirement(&layout)?);
+    Ok(())
+}
