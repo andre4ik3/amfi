@@ -1,10 +1,13 @@
 //! amfi — allowlist ad-hoc signed binaries to carry Apple-private entitlements.
 
 mod amfid;
+mod apply;
 mod cf;
+mod cli;
 mod codesign;
 mod config;
 mod err;
+mod prefs;
 mod sys;
 
 use err::Result;
@@ -13,6 +16,7 @@ use std::path::PathBuf;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let cmd = args.get(1).map(String::as_str).unwrap_or("help");
+    let rest = &args[args.len().min(2)..];
 
     // The amfid poke: validating this ad-hoc signed binary starts amfid and
     // makes it build its singleton. Must stay first and do nothing else.
@@ -21,10 +25,14 @@ fn main() {
     }
 
     let result = match cmd {
+        "allow" => cli::allow(rest),
+        "remove" => cli::remove(rest),
+        "list" => cli::list(),
+        "status" => cli::status(),
+        // Diagnostics.
         "probe" => probe(),
-        "hashes" => hashes(args.get(2)),
+        "hashes" => hashes(rest.first()),
         "requirement" => requirement(),
-        "list" => list(),
         "help" | "-h" | "--help" => {
             usage();
             Ok(())
@@ -46,9 +54,13 @@ fn usage() {
     eprintln!(
         "usage: amfi <command>\n\
          \n\
-           probe             read amfid's policy state (diagnostic; needs root)\n\
+           allow <path>            allowlist a bundle's main executable or a Mach-O file\n\
+           allow --hash <cdhash>   allowlist a raw cdhash\n\
+           remove <name|path|hash> drop an allowlist entry\n\
+           list                    show allowlist entries\n\
+           status                  show policy state\n\
          \n\
-         (more commands land as the tool is built out)"
+         allow and remove need sudo. Diagnostics: probe, hashes <path>, requirement."
     );
 }
 
@@ -72,24 +84,6 @@ fn hashes(path: Option<&String>) -> Result<()> {
     Ok(())
 }
 
-/// List allowlist entries.
-fn list() -> Result<()> {
-    let entries = config::load();
-    if entries.is_empty() {
-        println!("(no entries)");
-        return Ok(());
-    }
-    for e in entries {
-        let when = e.added.map(cf::format_date).unwrap_or_else(|| "-".into());
-        let src = e.path.as_deref().unwrap_or("-");
-        println!("{}  [{}]  {}  {}", e.name, e.kind, when, src);
-        for h in e.hashes {
-            println!("    {h}");
-        }
-    }
-    Ok(())
-}
-
 /// Diagnostic: print the stock requirement and the compiled requirement for it.
 fn requirement() -> Result<()> {
     let stock = codesign::stock_requirement()?;
@@ -97,10 +91,5 @@ fn requirement() -> Result<()> {
     let self_hashes = codesign::cdhashes(&std::env::current_exe()?)?;
     let compiled = codesign::compile_requirement(&stock, &self_hashes)?;
     println!("compiled: {compiled}");
-    // The injection guard must reject a hash-shaped string that is not 40 hex.
-    match codesign::compile_requirement(&stock, &["\" or anchor apple //".to_string()]) {
-        Err(_) => println!("injection: rejected (good)"),
-        Ok(_) => println!("injection: NOT rejected (BUG)"),
-    }
     Ok(())
 }

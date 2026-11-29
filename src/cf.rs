@@ -17,6 +17,7 @@ const UTF8: u32 = 0x0800_0100;
 const CF_EPOCH: f64 = 978_307_200.0;
 
 extern "C" {
+    fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
     fn CFRelease(cf: CFTypeRef);
     fn CFGetTypeID(cf: CFTypeRef) -> CFTypeID;
 
@@ -57,6 +58,29 @@ extern "C" {
     fn CFDateGetAbsoluteTime(d: CFTypeRef) -> f64;
     fn CFDateGetTypeID() -> CFTypeID;
 
+    static kCFBooleanTrue: CFTypeRef;
+    static kCFBooleanFalse: CFTypeRef;
+    fn CFBooleanGetValue(b: CFTypeRef) -> bool;
+    fn CFBooleanGetTypeID() -> CFTypeID;
+
+    fn CFDataCreate(alloc: *const c_void, bytes: *const u8, len: CFIndex) -> CFTypeRef;
+    fn CFDataGetBytePtr(d: CFTypeRef) -> *const u8;
+    fn CFDataGetLength(d: CFTypeRef) -> CFIndex;
+    fn CFPropertyListCreateData(
+        alloc: *const c_void,
+        plist: CFTypeRef,
+        format: CFIndex,
+        options: usize,
+        error: *mut CFTypeRef,
+    ) -> CFTypeRef;
+    fn CFPropertyListCreateWithData(
+        alloc: *const c_void,
+        data: CFTypeRef,
+        options: usize,
+        format: *mut CFIndex,
+        error: *mut CFTypeRef,
+    ) -> CFTypeRef;
+
     static kCFTypeArrayCallBacks: c_void;
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
@@ -83,6 +107,7 @@ extern "C" {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Val {
     Str(String),
+    Bool(bool),
     Arr(Vec<Val>),
     Dict(BTreeMap<String, Val>),
     /// Seconds since the Unix epoch.
@@ -93,6 +118,12 @@ impl Val {
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Val::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Val::Bool(b) => Some(*b),
             _ => None,
         }
     }
@@ -129,6 +160,10 @@ unsafe fn cfstr_to_string(s: CFStringRef) -> String {
 unsafe fn to_cf(v: &Val) -> CFTypeRef {
     match v {
         Val::Str(s) => cfstr(s) as CFTypeRef,
+        Val::Bool(b) => {
+            let c = if *b { kCFBooleanTrue } else { kCFBooleanFalse };
+            CFRetain(c)
+        }
         Val::Date(unix) => CFDateCreate(std::ptr::null(), unix - CF_EPOCH),
         Val::Arr(items) => {
             let kids: Vec<CFTypeRef> = items.iter().map(|v| to_cf(v)).collect();
@@ -174,6 +209,8 @@ unsafe fn from_cf(cf: CFTypeRef) -> Option<Val> {
     let id = CFGetTypeID(cf);
     if id == CFStringGetTypeID() {
         Some(Val::Str(cfstr_to_string(cf)))
+    } else if id == CFBooleanGetTypeID() {
+        Some(Val::Bool(CFBooleanGetValue(cf)))
     } else if id == CFDateGetTypeID() {
         Some(Val::Date(CFDateGetAbsoluteTime(cf) + CF_EPOCH))
     } else if id == CFArrayGetTypeID() {
@@ -233,6 +270,48 @@ pub fn pref_set(app: &str, key: &str, val: Option<&Val>) -> bool {
         CFRelease(a);
         CFRelease(k);
         ok
+    }
+}
+
+/// Serialize a value to an XML plist (for Apple's own preference file, which we
+/// write directly rather than through cfprefsd).
+pub fn plist_to_xml(v: &Val) -> Option<Vec<u8>> {
+    const XML_V1: isize = 100; // kCFPropertyListXMLFormat_v1_0
+    unsafe {
+        let obj = to_cf(v);
+        let data = CFPropertyListCreateData(std::ptr::null(), obj, XML_V1, 0, std::ptr::null_mut());
+        CFRelease(obj);
+        if data.is_null() {
+            return None;
+        }
+        let bytes =
+            std::slice::from_raw_parts(CFDataGetBytePtr(data), CFDataGetLength(data) as usize)
+                .to_vec();
+        CFRelease(data);
+        Some(bytes)
+    }
+}
+
+/// Parse a plist (XML or binary) into a value.
+pub fn plist_from_bytes(bytes: &[u8]) -> Option<Val> {
+    unsafe {
+        let data = CFDataCreate(std::ptr::null(), bytes.as_ptr(), bytes.len() as CFIndex);
+        if data.is_null() {
+            return None;
+        }
+        let obj = CFPropertyListCreateWithData(
+            std::ptr::null(),
+            data,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        CFRelease(data);
+        let out = from_cf(obj);
+        if !obj.is_null() {
+            CFRelease(obj);
+        }
+        out
     }
 }
 

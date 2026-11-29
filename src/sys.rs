@@ -58,6 +58,15 @@ extern "C" {
         newp: *const c_void,
         newlen: usize,
     ) -> c_int;
+
+    /// With a null `times`, set the file's access/modification times to now.
+    pub fn utimes(path: *const c_char, times: *const c_void) -> c_int;
+
+    pub fn geteuid() -> u32;
+}
+
+pub fn is_root() -> bool {
+    unsafe { geteuid() == 0 }
 }
 
 pub fn cstr(s: &str) -> CString {
