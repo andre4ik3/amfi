@@ -245,6 +245,9 @@ unsafe fn from_cf(cf: CFTypeRef) -> Option<Val> {
 pub fn pref_get(app: &str, key: &str) -> Option<Val> {
     unsafe {
         let (a, k) = (cfstr(app), cfstr(key));
+        // Drop this process's cfprefsd cache first, so a write by another
+        // process (the CLI, defaults, nix-darwin) is seen.
+        CFPreferencesSynchronize(a, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
         let cf = CFPreferencesCopyValue(k, a, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
         let out = from_cf(cf);
         if !cf.is_null() {

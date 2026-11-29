@@ -63,11 +63,49 @@ extern "C" {
     pub fn utimes(path: *const c_char, times: *const c_void) -> c_int;
 
     pub fn geteuid() -> u32;
+
+    pub fn open(path: *const c_char, flags: c_int) -> c_int;
+    pub fn close(fd: c_int) -> c_int;
+    pub fn kqueue() -> c_int;
+    pub fn kevent(
+        kq: c_int,
+        changelist: *const KEvent,
+        nchanges: c_int,
+        eventlist: *mut KEvent,
+        nevents: c_int,
+        timeout: *const c_void,
+    ) -> c_int;
 }
 
 pub fn is_root() -> bool {
     unsafe { geteuid() == 0 }
 }
+
+// kqueue surface for the event-driven daemon.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KEvent {
+    pub ident: usize,
+    pub filter: i16,
+    pub flags: u16,
+    pub fflags: u32,
+    pub data: isize,
+    pub udata: *mut c_void,
+}
+
+pub const O_EVTONLY: c_int = 0x8000;
+pub const EVFILT_VNODE: i16 = -4;
+pub const EVFILT_PROC: i16 = -5;
+pub const EV_ADD: u16 = 0x0001;
+pub const EV_ENABLE: u16 = 0x0004;
+pub const EV_CLEAR: u16 = 0x0020;
+pub const NOTE_DELETE: u32 = 0x0001;
+pub const NOTE_WRITE: u32 = 0x0002;
+pub const NOTE_EXTEND: u32 = 0x0004;
+pub const NOTE_ATTRIB: u32 = 0x0008;
+pub const NOTE_RENAME: u32 = 0x0020;
+pub const NOTE_REVOKE: u32 = 0x0040;
+pub const NOTE_EXIT: u32 = 0x8000_0000;
 
 pub fn cstr(s: &str) -> CString {
     CString::new(s).expect("interior NUL in static string")

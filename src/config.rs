@@ -12,6 +12,8 @@ use crate::err::Result;
 use std::collections::BTreeMap;
 
 pub const DOMAIN: &str = "dev.andre4ik3.amfi";
+/// The backing file of the domain; the daemon watches it for changes.
+pub const FILE: &str = "/Library/Preferences/dev.andre4ik3.amfi.plist";
 const ALLOWED: &str = "AllowedCDHashes";
 const META: &str = "Metadata";
 
@@ -96,6 +98,16 @@ pub fn remove(key: &str) -> Result<Option<String>> {
         save(&entries)?;
     }
     Ok(found)
+}
+
+/// Ensure the backing file exists (writing an empty domain if not), so the
+/// daemon has something to watch.
+pub fn ensure_file() -> Result<()> {
+    if std::path::Path::new(FILE).exists() {
+        Ok(())
+    } else {
+        save(&load())
+    }
 }
 
 fn save(entries: &[Entry]) -> Result<()> {

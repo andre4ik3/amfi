@@ -6,6 +6,7 @@ mod cf;
 mod cli;
 mod codesign;
 mod config;
+mod daemon;
 mod err;
 mod prefs;
 mod sys;
@@ -29,6 +30,7 @@ fn main() {
         "remove" => cli::remove(rest),
         "list" => cli::list(),
         "status" => cli::status(),
+        "daemon" => daemon::run(),
         // Diagnostics.
         "probe" => probe(),
         "hashes" => hashes(rest.first()),
