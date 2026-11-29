@@ -19,7 +19,11 @@ pub fn run() -> Result<()> {
     config::ensure_file()?;
 
     let kq = unsafe { kqueue() };
-    ensure!(kq >= 0, "kqueue() failed: {}", std::io::Error::last_os_error());
+    ensure!(
+        kq >= 0,
+        "kqueue() failed: {}",
+        std::io::Error::last_os_error()
+    );
 
     let mut cfg_fd = open_evtonly(config::FILE)?;
     watch_vnode(kq, cfg_fd)?;
@@ -74,7 +78,10 @@ pub fn run() -> Result<()> {
 
 fn reassert(layout: &Layout) {
     match apply(layout) {
-        Ok(a) => log(&format!("policy applied: {} cdhashes, amfid pid {}", a.hash_count, a.amfid_pid)),
+        Ok(a) => log(&format!(
+            "policy applied: {} cdhashes, amfid pid {}",
+            a.hash_count, a.amfid_pid
+        )),
         Err(e) => log(&format!("apply failed: {e}")),
     }
 }
@@ -82,7 +89,11 @@ fn reassert(layout: &Layout) {
 fn open_evtonly(path: &str) -> Result<i32> {
     let c = cstr(path);
     let fd = unsafe { open(c.as_ptr(), O_EVTONLY) };
-    ensure!(fd >= 0, "cannot open {path} to watch: {}", std::io::Error::last_os_error());
+    ensure!(
+        fd >= 0,
+        "cannot open {path} to watch: {}",
+        std::io::Error::last_os_error()
+    );
     Ok(fd)
 }
 
@@ -112,7 +123,11 @@ fn watch_proc(kq: i32, pid: i32) -> Result<()> {
 
 fn register(kq: i32, ev: &KEvent) -> Result<()> {
     let rc = unsafe { kevent(kq, ev, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
-    ensure!(rc >= 0, "kevent register failed: {}", std::io::Error::last_os_error());
+    ensure!(
+        rc >= 0,
+        "kevent register failed: {}",
+        std::io::Error::last_os_error()
+    );
     Ok(())
 }
 

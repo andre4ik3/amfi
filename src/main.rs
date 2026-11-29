@@ -78,8 +78,14 @@ fn probe() -> Result<()> {
     let amfid = amfid::Amfid::attach(&layout)?;
     println!("amfid pid                     {}", amfid.pid());
     println!("_isRunningInternalBuild       {}", amfid.gate(&layout)?);
-    println!("_allowUnsafeDynamicLinking    {}", amfid.unsafe_linking(&layout)?);
-    println!("_restrictedRequirement        {:#x}", amfid.restricted_requirement(&layout)?);
+    println!(
+        "_allowUnsafeDynamicLinking    {}",
+        amfid.unsafe_linking(&layout)?
+    );
+    println!(
+        "_restrictedRequirement        {:#x}",
+        amfid.restricted_requirement(&layout)?
+    );
     Ok(())
 }
 

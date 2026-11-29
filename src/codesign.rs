@@ -3,7 +3,7 @@
 //! requirement (which also rejects any injection through a crafted hash).
 
 use crate::err::Result;
-use crate::sys::{cstr, dlopen, msg_send0, objc_getClass, sel_registerName, id, RTLD_NOW};
+use crate::sys::{cstr, dlopen, id, msg_send0, objc_getClass, sel_registerName, RTLD_NOW};
 use crate::{bail, ensure};
 use std::ffi::{c_void, CStr, CString};
 use std::path::Path;
@@ -43,10 +43,16 @@ extern "C" {
     ) -> CFURLRef;
 
     static kSecCodeInfoCdHashes: CFStringRef;
-    fn SecStaticCodeCreateWithPath(url: CFURLRef, flags: u32, out: *mut SecStaticCodeRef)
-        -> OSStatus;
-    fn SecStaticCodeCheckValidity(code: SecStaticCodeRef, flags: u32, req: SecRequirementRef)
-        -> OSStatus;
+    fn SecStaticCodeCreateWithPath(
+        url: CFURLRef,
+        flags: u32,
+        out: *mut SecStaticCodeRef,
+    ) -> OSStatus;
+    fn SecStaticCodeCheckValidity(
+        code: SecStaticCodeRef,
+        flags: u32,
+        req: SecRequirementRef,
+    ) -> OSStatus;
     fn SecCodeCopySigningInformation(
         code: SecStaticCodeRef,
         flags: u32,
@@ -57,8 +63,11 @@ extern "C" {
         flags: u32,
         out: *mut SecRequirementRef,
     ) -> OSStatus;
-    fn SecRequirementCopyString(req: SecRequirementRef, flags: u32, out: *mut CFStringRef)
-        -> OSStatus;
+    fn SecRequirementCopyString(
+        req: SecRequirementRef,
+        flags: u32,
+        out: *mut CFStringRef,
+    ) -> OSStatus;
 }
 
 unsafe fn cfstring_to_string(s: CFStringRef) -> Option<String> {
@@ -80,14 +89,22 @@ pub fn cdhashes(path: &Path) -> Result<Vec<String>> {
     let bytes = path.as_os_str().as_encoded_bytes();
     let is_dir = path.is_dir();
     unsafe {
-        let url =
-            CFURLCreateFromFileSystemRepresentation(std::ptr::null(), bytes.as_ptr(), bytes.len() as CFIndex, is_dir);
+        let url = CFURLCreateFromFileSystemRepresentation(
+            std::ptr::null(),
+            bytes.as_ptr(),
+            bytes.len() as CFIndex,
+            is_dir,
+        );
         ensure!(!url.is_null(), "cannot form a URL for {}", path.display());
 
         let mut code: SecStaticCodeRef = std::ptr::null();
         let st = SecStaticCodeCreateWithPath(url, DEFAULT, &mut code);
         CFRelease(url);
-        ensure!(st == 0 && !code.is_null(), "{}: not signed code ({st})", path.display());
+        ensure!(
+            st == 0 && !code.is_null(),
+            "{}: not signed code ({st})",
+            path.display()
+        );
 
         let st = SecStaticCodeCheckValidity(code, DEFAULT, std::ptr::null());
         if st != 0 {
@@ -131,14 +148,22 @@ pub fn cdhashes(path: &Path) -> Result<Vec<String>> {
 /// singleton rather than hardcoded (it changes with the OS).
 pub fn stock_requirement() -> Result<String> {
     unsafe {
-        ensure!(!dlopen(cstr(FRAMEWORK).as_ptr(), RTLD_NOW).is_null(), "dlopen AMFI failed");
+        ensure!(
+            !dlopen(cstr(FRAMEWORK).as_ptr(), RTLD_NOW).is_null(),
+            "dlopen AMFI failed"
+        );
         let cls = objc_getClass(cstr("AMFIRequirementsManager").as_ptr());
         ensure!(!cls.is_null(), "AMFIRequirementsManager not found");
         let mgr = msg_send0(cls as id, sel_registerName(cstr("sharedManager").as_ptr()));
         ensure!(!mgr.is_null(), "sharedManager returned nil");
-        let req = msg_send0(mgr, sel_registerName(cstr("restrictedRequirement").as_ptr()))
-            as SecRequirementRef;
-        ensure!(!req.is_null(), "no stock restricted requirement — unsupported macOS build");
+        let req = msg_send0(
+            mgr,
+            sel_registerName(cstr("restrictedRequirement").as_ptr()),
+        ) as SecRequirementRef;
+        ensure!(
+            !req.is_null(),
+            "no stock restricted requirement — unsupported macOS build"
+        );
         let mut s: CFStringRef = std::ptr::null();
         let st = SecRequirementCopyString(req, DEFAULT, &mut s);
         ensure!(st == 0, "cannot read stock requirement ({st})");
@@ -161,7 +186,8 @@ pub fn compile_requirement(stock: &str, hashes: &[String]) -> Result<String> {
         text.push_str(&format!(" or cdhash H\"{}\"", h.to_lowercase()));
     }
     unsafe {
-        let c = CString::new(text.clone()).map_err(|_| crate::err::Error("NUL in requirement".into()))?;
+        let c = CString::new(text.clone())
+            .map_err(|_| crate::err::Error("NUL in requirement".into()))?;
         let cf = CFStringCreateWithCString(std::ptr::null(), c.as_ptr(), UTF8);
         ensure!(!cf.is_null(), "cannot form requirement string");
         let mut parsed: SecRequirementRef = std::ptr::null();

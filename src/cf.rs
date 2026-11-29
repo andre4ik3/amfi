@@ -136,7 +136,13 @@ impl Val {
 }
 
 unsafe fn cfstr(s: &str) -> CFStringRef {
-    CFStringCreateWithBytes(std::ptr::null(), s.as_ptr(), s.len() as CFIndex, UTF8, false)
+    CFStringCreateWithBytes(
+        std::ptr::null(),
+        s.as_ptr(),
+        s.len() as CFIndex,
+        UTF8,
+        false,
+    )
 }
 
 unsafe fn cfstr_to_string(s: CFStringRef) -> String {

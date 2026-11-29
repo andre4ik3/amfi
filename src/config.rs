@@ -35,7 +35,11 @@ pub fn load() -> Vec<Entry> {
     for (name, hv) in &allowed {
         let hashes: Vec<String> = hv
             .as_arr()
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
             .unwrap_or_default();
         if hashes.is_empty() {
             continue;
@@ -60,7 +64,10 @@ pub fn load() -> Vec<Entry> {
 /// Every allowed cdhash, flattened — what the daemon compiles into the
 /// requirement.
 pub fn all_hashes(entries: &[Entry]) -> Vec<String> {
-    let mut v: Vec<String> = entries.iter().flat_map(|e| e.hashes.iter().cloned()).collect();
+    let mut v: Vec<String> = entries
+        .iter()
+        .flat_map(|e| e.hashes.iter().cloned())
+        .collect();
     v.sort();
     v.dedup();
     v
@@ -72,8 +79,7 @@ pub fn all_hashes(entries: &[Entry]) -> Vec<String> {
 pub fn upsert(entry: Entry) -> Result<()> {
     let mut entries = load();
     entries.retain(|e| {
-        e.name != entry.name
-            && !(entry.resolved.is_some() && e.resolved == entry.resolved)
+        e.name != entry.name && !(entry.resolved.is_some() && e.resolved == entry.resolved)
     });
     entries.push(entry);
     entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -114,7 +120,10 @@ fn save(entries: &[Entry]) -> Result<()> {
     let mut allowed = BTreeMap::new();
     let mut meta = BTreeMap::new();
     for e in entries {
-        allowed.insert(e.name.clone(), Val::Arr(e.hashes.iter().cloned().map(Val::Str).collect()));
+        allowed.insert(
+            e.name.clone(),
+            Val::Arr(e.hashes.iter().cloned().map(Val::Str).collect()),
+        );
         let mut m = BTreeMap::new();
         m.insert("Type".to_string(), Val::Str(e.kind.clone()));
         if let Some(p) = &e.path {
@@ -146,5 +155,7 @@ fn dict(v: Option<Val>) -> BTreeMap<String, Val> {
 }
 
 fn mstr(m: Option<&BTreeMap<String, Val>>, key: &str) -> Option<String> {
-    m.and_then(|m| m.get(key)).and_then(Val::as_str).map(str::to_string)
+    m.and_then(|m| m.get(key))
+        .and_then(Val::as_str)
+        .map(str::to_string)
 }

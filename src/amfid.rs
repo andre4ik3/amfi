@@ -32,16 +32,32 @@ impl Layout {
                 bail!("dlopen AppleMobileFileIntegrity failed");
             }
             let class = objc_getClass(cstr(MANAGER_CLASS).as_ptr());
-            ensure!(!class.is_null(), "class {MANAGER_CLASS} not found — {UNSUPPORTED}");
+            ensure!(
+                !class.is_null(),
+                "class {MANAGER_CLASS} not found — {UNSUPPORTED}"
+            );
             let off_restricted = ivar_offset(class, "_restrictedRequirement")?;
             let off_unsafe = ivar_offset(class, "_allowUnsafeDynamicLinking")?;
             let off_internal = ivar_offset(class, "_isRunningInternalBuild")?;
 
-            let local = msg_send0(class as id, sel_registerName(cstr("sharedManager").as_ptr()));
-            ensure!(!local.is_null(), "+[{MANAGER_CLASS} sharedManager] returned nil");
+            let local = msg_send0(
+                class as id,
+                sel_registerName(cstr("sharedManager").as_ptr()),
+            );
+            ensure!(
+                !local.is_null(),
+                "+[{MANAGER_CLASS} sharedManager] returned nil"
+            );
             let slot = singleton_slot(class, local)?;
 
-            Ok(Layout { class, off_restricted, off_unsafe, off_internal, slot, pac: pac_mask() })
+            Ok(Layout {
+                class,
+                off_restricted,
+                off_unsafe,
+                off_internal,
+                slot,
+                pac: pac_mask(),
+            })
         }
     }
 }
@@ -92,7 +108,10 @@ unsafe fn singleton_slot(class: Class, local: id) -> Result<u64> {
             break; // retab / ret
         }
     }
-    ensure!(found != 0, "could not find singleton slot in +sharedManager — {UNSUPPORTED}");
+    ensure!(
+        found != 0,
+        "could not find singleton slot in +sharedManager — {UNSUPPORTED}"
+    );
     Ok(found)
 }
 
@@ -179,8 +198,15 @@ impl Amfid {
             return Ok(());
         }
         let kr = unsafe { mach_vm_write(self.task, addr, &value as *const u8 as usize, 1) };
-        ensure!(kr == KERN_SUCCESS, "write to amfid failed: {}", mach_err(kr));
-        ensure!(self.byte(l.off_internal)? == value, "gate write did not take");
+        ensure!(
+            kr == KERN_SUCCESS,
+            "write to amfid failed: {}",
+            mach_err(kr)
+        );
+        ensure!(
+            self.byte(l.off_internal)? == value,
+            "gate write did not take"
+        );
         Ok(())
     }
 }

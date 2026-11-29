@@ -49,7 +49,10 @@ pub fn ensure_ours_or_absent() -> Result<()> {
 pub fn write(requirement: &str) -> Result<()> {
     let mut dict = BTreeMap::new();
     dict.insert("ManagedBy".to_string(), Val::Str(MANAGED_BY.to_string()));
-    dict.insert("Entitlements".to_string(), Val::Str(requirement.to_string()));
+    dict.insert(
+        "Entitlements".to_string(),
+        Val::Str(requirement.to_string()),
+    );
     dict.insert("AllowUnsafeDynamicLinking".to_string(), Val::Bool(false));
     let xml = cf::plist_to_xml(&Val::Dict(dict))
         .ok_or_else(|| crate::err::Error("cannot serialize the preference plist".into()))?;
@@ -69,6 +72,9 @@ pub fn remove() -> Result<()> {
 /// Touch the file so launchd's watch pokes amfid to reload it.
 pub fn trigger_reload() -> Result<()> {
     let c = cstr(PREFS_PATH);
-    ensure!(unsafe { utimes(c.as_ptr(), std::ptr::null()) } == 0, "cannot touch {PREFS_PATH}");
+    ensure!(
+        unsafe { utimes(c.as_ptr(), std::ptr::null()) } == 0,
+        "cannot touch {PREFS_PATH}"
+    );
     Ok(())
 }

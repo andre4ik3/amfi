@@ -1,6 +1,6 @@
 //! Raw FFI to the system libraries, plus thin safe wrappers. No third-party code.
 
-#![allow(non_camel_case_types, non_upper_case_globals)]
+#![allow(non_camel_case_types, non_upper_case_globals, clippy::upper_case_acronyms)]
 
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::mem;
@@ -47,7 +47,8 @@ extern "C" {
         data: u64,
         out_size: *mut u64,
     ) -> kern_return_t;
-    pub fn mach_vm_write(task: mach_port_t, address: u64, data: usize, count: u32) -> kern_return_t;
+    pub fn mach_vm_write(task: mach_port_t, address: u64, data: usize, count: u32)
+        -> kern_return_t;
     pub fn mach_error_string(err: kern_return_t) -> *const c_char;
 
     pub fn sysctlbyname(
@@ -189,8 +190,13 @@ pub fn find_amfid() -> Option<pid_t> {
         if pid <= 0 {
             continue;
         }
-        let len =
-            unsafe { proc_pidpath(pid, path.as_mut_ptr() as *mut c_void, PROC_PIDPATHINFO_MAXSIZE) };
+        let len = unsafe {
+            proc_pidpath(
+                pid,
+                path.as_mut_ptr() as *mut c_void,
+                PROC_PIDPATHINFO_MAXSIZE,
+            )
+        };
         if len > 0 && &path[..len as usize] == AMFID {
             return Some(pid);
         }

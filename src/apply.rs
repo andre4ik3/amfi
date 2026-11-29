@@ -37,7 +37,10 @@ pub fn apply(layout: &Layout) -> Result<Applied> {
         let unsafe_linking = amfid.unsafe_linking(layout)?;
         let gate = amfid.gate(layout)?;
         if adopted != 0 && adopted != before && unsafe_linking == 0 && gate == 1 {
-            return Ok(Applied { amfid_pid: amfid.pid(), hash_count: hashes.len() });
+            return Ok(Applied {
+                amfid_pid: amfid.pid(),
+                hash_count: hashes.len(),
+            });
         }
         if Instant::now() >= deadline {
             bail!("amfid did not adopt the policy within 5 seconds");

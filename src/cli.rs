@@ -19,7 +19,9 @@ pub fn allow(args: &[String]) -> Result<()> {
     require_root("allow")?;
     let entry = match args.first().map(String::as_str) {
         Some("--hash") => {
-            let hash = args.get(1).ok_or_else(|| err("usage: amfi allow --hash <cdhash>"))?;
+            let hash = args
+                .get(1)
+                .ok_or_else(|| err("usage: amfi allow --hash <cdhash>"))?;
             let hash = hash.to_lowercase();
             if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
                 bail!("a cdhash is exactly 40 hex characters");
@@ -61,7 +63,9 @@ pub fn allow(args: &[String]) -> Result<()> {
 /// `amfi remove <name | path | cdhash>`
 pub fn remove(args: &[String]) -> Result<()> {
     require_root("remove")?;
-    let key = args.first().ok_or_else(|| err("usage: amfi remove <name | path | cdhash>"))?;
+    let key = args
+        .first()
+        .ok_or_else(|| err("usage: amfi remove <name | path | cdhash>"))?;
     match config::remove(key)? {
         None => bail!("no entry matches {key:?}"),
         Some(name) => {
@@ -94,7 +98,10 @@ pub fn list() -> Result<()> {
 /// `amfi status`
 pub fn status() -> Result<()> {
     let enforcement = sysctl_int("vm.cs_system_enforcement");
-    println!("code-signing enforcement      {}", yesno(enforcement == Some(1)));
+    println!(
+        "code-signing enforcement      {}",
+        yesno(enforcement == Some(1))
+    );
 
     let owner = prefs::owner()?;
     println!(
@@ -113,7 +120,10 @@ pub fn status() -> Result<()> {
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
-    println!("daemon                        {}", if loaded { "running" } else { "not installed" });
+    println!(
+        "daemon                        {}",
+        if loaded { "running" } else { "not installed" }
+    );
 
     let entries = config::load();
     println!(
@@ -121,7 +131,11 @@ pub fn status() -> Result<()> {
         entries.len(),
         if entries.len() == 1 { "y" } else { "ies" },
         config::all_hashes(&entries).len(),
-        if config::all_hashes(&entries).len() == 1 { "" } else { "es" },
+        if config::all_hashes(&entries).len() == 1 {
+            ""
+        } else {
+            "es"
+        },
     );
 
     if sys::is_root() {
@@ -133,7 +147,10 @@ pub fn status() -> Result<()> {
         let live = gate && unsafe_off && has_policy && owner.as_deref() == Some(prefs::MANAGED_BY);
         println!("amfid pid                     {}", amfid.pid());
         println!("amfid honouring policy        {}", yesno(gate));
-        println!("unsafe dynamic linking        {}", if unsafe_off { "off" } else { "ON (unsafe!)" });
+        println!(
+            "unsafe dynamic linking        {}",
+            if unsafe_off { "off" } else { "ON (unsafe!)" }
+        );
         println!("\npolicy live                   {}", yesno(live));
     } else {
         println!("\n(run as root to read amfid's live state)");
@@ -150,7 +167,11 @@ fn describe(path: &Path) -> Result<config::Entry> {
     let is_bundle = resolved.is_dir();
     let hashes = codesign::cdhashes(&resolved)?;
     let name = bundle_id(&resolved)
-        .or_else(|| resolved.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .or_else(|| {
+            resolved
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+        })
         .unwrap_or_else(|| resolved.display().to_string());
     Ok(config::Entry {
         name,
@@ -183,7 +204,13 @@ fn sysctl_int(name: &str) -> Option<i32> {
     let mut len = std::mem::size_of::<i32>();
     let c = sys::cstr(name);
     let rc = unsafe {
-        sys::sysctlbyname(c.as_ptr(), &mut v as *mut i32 as *mut c_void, &mut len, std::ptr::null(), 0)
+        sys::sysctlbyname(
+            c.as_ptr(),
+            &mut v as *mut i32 as *mut c_void,
+            &mut len,
+            std::ptr::null(),
+            0,
+        )
     };
     (rc == 0).then_some(v)
 }

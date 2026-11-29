@@ -67,11 +67,17 @@ fn write_job() -> Result<()> {
     d.insert("Label".to_string(), Val::Str(LABEL.to_string()));
     d.insert(
         "ProgramArguments".to_string(),
-        Val::Arr(vec![Val::Str(BINARY.to_string()), Val::Str("daemon".to_string())]),
+        Val::Arr(vec![
+            Val::Str(BINARY.to_string()),
+            Val::Str("daemon".to_string()),
+        ]),
     );
     d.insert("RunAtLoad".to_string(), Val::Bool(true));
     d.insert("KeepAlive".to_string(), Val::Bool(true));
-    d.insert("ProcessType".to_string(), Val::Str("Background".to_string()));
+    d.insert(
+        "ProcessType".to_string(),
+        Val::Str("Background".to_string()),
+    );
     d.insert("StandardOutPath".to_string(), Val::Str(LOG.to_string()));
     d.insert("StandardErrorPath".to_string(), Val::Str(LOG.to_string()));
     let xml = cf::plist_to_xml(&Val::Dict(d))
