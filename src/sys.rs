@@ -25,7 +25,6 @@ pub const ISA_CLASS_MASK: u64 = 0x0000_000F_FFFF_FFF8;
 
 extern "C" {
     pub fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
-    pub fn dlerror() -> *const c_char;
 
     pub fn objc_getClass(name: *const c_char) -> Class;
     pub fn sel_registerName(name: *const c_char) -> SEL;

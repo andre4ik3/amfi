@@ -8,11 +8,9 @@
 use crate::cf::{self, Val};
 use crate::err::Result;
 use crate::sys::{cstr, utimes};
-use crate::{bail, ensure};
+use crate::{bail, ensure, util};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 pub const PREFS_PATH: &str = "/Library/Preferences/com.apple.security.coderequirements.plist";
@@ -55,23 +53,7 @@ pub fn write(requirement: &str) -> Result<()> {
     dict.insert("AllowUnsafeDynamicLinking".to_string(), Val::Bool(false));
     let xml = cf::plist_to_xml(&Val::Dict(dict))
         .ok_or_else(|| crate::err::Error("cannot serialize the preference plist".into()))?;
-
-    let path = Path::new(PREFS_PATH);
-    let tmp = path.with_extension(format!("plist.amfi.{}", std::process::id()));
-    let result = (|| -> Result<()> {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(&xml)?;
-        f.flush()?;
-        f.sync_all()?;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
-        std::os::unix::fs::chown(&tmp, Some(0), Some(0))?;
-        fs::rename(&tmp, path)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
+    util::write_atomic(Path::new(PREFS_PATH), &xml, 0o644)
 }
 
 /// Remove the preference file if we own it (or it is absent).

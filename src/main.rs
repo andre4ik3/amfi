@@ -9,7 +9,9 @@ mod config;
 mod daemon;
 mod err;
 mod prefs;
+mod service;
 mod sys;
+mod util;
 
 use err::Result;
 use std::path::PathBuf;
@@ -30,6 +32,8 @@ fn main() {
         "remove" => cli::remove(rest),
         "list" => cli::list(),
         "status" => cli::status(),
+        "install" => service::install(),
+        "uninstall" => service::uninstall(),
         "daemon" => daemon::run(),
         // Diagnostics.
         "probe" => probe(),
@@ -61,8 +65,10 @@ fn usage() {
            remove <name|path|hash> drop an allowlist entry\n\
            list                    show allowlist entries\n\
            status                  show policy state\n\
+           install                 install and start the policy daemon\n\
+           uninstall               stop the daemon and drop the policy\n\
          \n\
-         allow and remove need sudo. Diagnostics: probe, hashes <path>, requirement."
+         allow, remove, install, uninstall need sudo. Diagnostics: probe, hashes <path>, requirement."
     );
 }
 

@@ -121,12 +121,6 @@ impl Val {
             _ => None,
         }
     }
-    pub fn as_bool(&self) -> Option<bool> {
-        match self {
-            Val::Bool(b) => Some(*b),
-            _ => None,
-        }
-    }
     pub fn as_arr(&self) -> Option<&[Val]> {
         match self {
             Val::Arr(a) => Some(a),
