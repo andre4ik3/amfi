@@ -1,7 +1,9 @@
 //! amfi — allowlist ad-hoc signed binaries to carry Apple-private entitlements.
 
 mod amfid;
+mod cf;
 mod codesign;
+mod config;
 mod err;
 mod sys;
 
@@ -22,6 +24,7 @@ fn main() {
         "probe" => probe(),
         "hashes" => hashes(args.get(2)),
         "requirement" => requirement(),
+        "list" => list(),
         "help" | "-h" | "--help" => {
             usage();
             Ok(())
@@ -65,6 +68,24 @@ fn hashes(path: Option<&String>) -> Result<()> {
     let path = path.ok_or_else(|| err::Error("usage: amfi hashes <path>".into()))?;
     for h in codesign::cdhashes(&PathBuf::from(path))? {
         println!("{h}");
+    }
+    Ok(())
+}
+
+/// List allowlist entries.
+fn list() -> Result<()> {
+    let entries = config::load();
+    if entries.is_empty() {
+        println!("(no entries)");
+        return Ok(());
+    }
+    for e in entries {
+        let when = e.added.map(cf::format_date).unwrap_or_else(|| "-".into());
+        let src = e.path.as_deref().unwrap_or("-");
+        println!("{}  [{}]  {}  {}", e.name, e.kind, when, src);
+        for h in e.hashes {
+            println!("    {h}");
+        }
     }
     Ok(())
 }
