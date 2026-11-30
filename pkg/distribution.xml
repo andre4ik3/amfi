@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>amfi</title>
+    <!-- Apple Silicon only; installs to the boot volume; scripts are required
+         (the SIP-debugging gate lives in preinstall). -->
+    <options customize="never" require-scripts="true" rootVolumeOnly="true" hostArchitectures="arm64"/>
+    <choices-outline>
+        <line choice="default"/>
+    </choices-outline>
+    <choice id="default" title="amfi">
+        <pkg-ref id="dev.andre4ik3.amfi"/>
+    </choice>
+    <pkg-ref id="dev.andre4ik3.amfi">amfi-component.pkg</pkg-ref>
+</installer-gui-script>

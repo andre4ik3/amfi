@@ -1,0 +1,23 @@
+#!/bin/sh
+# amfi needs task_for_pid on amfid, which requires SIP debugging restrictions
+# off — `csrutil disable`, or `csrutil enable --without debug`. Refuse to install
+# otherwise (the daemon would just fail to attach amfid).
+set -u
+
+if csrutil status 2>/dev/null | grep -qiE 'status: disabled|Debugging Restrictions: disabled'; then
+    exit 0
+fi
+
+MESSAGE="amfi requires System Integrity Protection debugging to be disabled.
+
+Reboot into Recovery (hold the power button on Apple Silicon) and run one of:
+
+    csrutil disable
+    csrutil enable --without debug
+
+then reboot and install amfi again."
+
+# Show a real dialog during a GUI install; harmless (|| true) under the CLI installer.
+osascript -e "display dialog \"$MESSAGE\" buttons {\"OK\"} default button 1 with icon stop with title \"amfi — cannot install\"" >/dev/null 2>&1 || true
+echo "amfi: SIP debugging restrictions must be disabled; aborting install." >&2
+exit 1
