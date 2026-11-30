@@ -60,7 +60,7 @@ amfi status
 ```
 
 Either way it installs `/usr/local/bin/amfi`, a root LaunchDaemon, and the
-drop-in directory `/Library/AMFI/Entries/`, then starts the daemon. The `.pkg`
+drop-in directory `/Library/AMFI/Exceptions/`, then starts the daemon. The `.pkg`
 refuses to install unless SIP debugging is off; `install` refuses if another
 tool already owns Apple's preference file — remove that tool first.
 
@@ -89,7 +89,7 @@ stacking a stale entry.
 
 ## Config: a drop-in directory
 
-The allowlist is `/Library/AMFI/Entries/*.plist` — a root-owned drop-in
+The allowlist is `/Library/AMFI/Exceptions/*.plist` — a root-owned drop-in
 directory (the `launchd`/`paths.d` model). Each file lists **code-requirement
 clauses** that are OR'd into amfid's restricted requirement:
 
@@ -112,7 +112,7 @@ Files must be root-owned and not writable by others, same as `/Library/LaunchDae
 
 ### Extending amfi from another package
 
-Any installer can allow its own code by dropping a file into `Entries/` — no
+Any installer can allow its own code by dropping a file into `Exceptions/` — no
 dependency on amfi's internals, just a plist with a `Requirements` array (ship
 it in your own `.pkg` payload). A cdhash pins one build; a `team + identifier`
 clause survives rebuilds. Clauses broader than a single cdhash are the
@@ -124,14 +124,14 @@ installer's call — they run as root — and `amfi list` flags them.
 | --- | --- |
 | `/usr/local/bin/amfi` | the binary |
 | `/Library/LaunchDaemons/dev.andre4ik3.amfi.plist` | the root daemon job |
-| `/Library/AMFI/Entries/*.plist` | the allowlist (`amfi.plist` + third-party drop-ins) |
+| `/Library/AMFI/Exceptions/*.plist` | the allowlist (`amfi.plist` + third-party drop-ins) |
 | `/Library/Preferences/com.apple.security.coderequirements.plist` | Apple's file; owned via `ManagedBy` |
 | `/Library/Logs/dev.andre4ik3.amfi.log` | daemon log |
 
 ## The daemon
 
 It sleeps in `kevent()` — no polling — waking only when `amfid` exits or the
-`Entries/` directory changes. amfid re-reads Apple's preference file only when
+`Exceptions/` directory changes. amfid re-reads Apple's preference file only when
 it (re)launches, so when a stably running amfid will not adopt a change the
 daemon restarts it (`launchctl kickstart -k`) and re-asserts on the fresh
 instance. There is a brief window after an amfid restart before a fresh app

@@ -1,4 +1,4 @@
-//! The allowlist as a drop-in directory, `/Library/AMFI/Entries/*.plist` — each
+//! The allowlist as a drop-in directory, `/Library/AMFI/Exceptions/*.plist` — each
 //! file a list of code-requirement clauses that get OR'd into amfid's restricted
 //! requirement. amfi's own entries live in `amfi.plist`; other packages drop
 //! their own files (the `launchd`/`paths.d` model). The daemon reads the clauses
@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-pub const DIR: &str = "/Library/AMFI/Entries";
-pub const OWN: &str = "/Library/AMFI/Entries/amfi.plist";
+pub const DIR: &str = "/Library/AMFI/Exceptions";
+pub const OWN: &str = "/Library/AMFI/Exceptions/amfi.plist";
 /// Legacy CFPreferences store, migrated once into `amfi.plist`.
 const LEGACY_DOMAIN: &str = "dev.andre4ik3.amfi";
 
