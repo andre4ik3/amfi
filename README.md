@@ -44,25 +44,35 @@ same check `amfid` applies) so a malformed or injected hash is rejected.
 
 ## Install
 
-On a clean slate (no other tool managing the preference file):
+Either from a built `.pkg`:
+
+```sh
+make pkg                                         # build/pkg/amfi-<version>.pkg
+sudo installer -pkg build/pkg/amfi-*.pkg -target /
+```
+
+or from source:
 
 ```sh
 cargo build --release
-sudo ./target/release/amfi install     # copies to /usr/local/bin/amfi, starts the daemon
+sudo ./target/release/amfi install               # copies to /usr/local/bin/amfi, starts the daemon
 amfi status
 ```
 
-`install` places the binary at `/usr/local/bin/amfi` and a root LaunchDaemon at
-`/Library/LaunchDaemons/dev.andre4ik3.amfi.plist`, then starts it. It **refuses**
-if another tool owns the preference file — remove that tool first.
+Either way it installs `/usr/local/bin/amfi`, a root LaunchDaemon, and the
+drop-in directory `/Library/AMFI/Entries/`, then starts the daemon. The `.pkg`
+refuses to install unless SIP debugging is off; `install` refuses if another
+tool already owns Apple's preference file — remove that tool first.
 
 ## Usage
 
 ```sh
-sudo amfi allow ./MyApp.app            # allow a bundle's main executable
+sudo amfi allow ./MyApp.app            # a bundle's main executable (cdhash)
 sudo amfi allow ./MyApp.app/Contents/PlugIns/Thing.appex   # an extension: point at the nested bundle
 sudo amfi allow ./some-mach-o-binary   # a plain Mach-O file
 sudo amfi allow --hash <40-hex-cdhash> # a raw cdhash
+sudo amfi allow --team <TEAMID> --identifier <bundle id>   # anything that team signs with that id
+sudo amfi allow --requirement '<code requirement clause>'  # an arbitrary clause
 
 amfi list                              # show entries (name, kind, when added, source path)
 sudo amfi remove MyApp                 # by name, path, or cdhash
@@ -74,38 +84,39 @@ sudo amfi uninstall                    # stop the daemon, drop the policy
 `allow` and `remove` apply the change to `amfid` synchronously and confirm it
 adopted the policy before returning — so when the command succeeds, the binary
 will launch. A bundle is identified by its `CFBundleIdentifier`; re-allowing a
-rebuilt bundle refreshes its hashes in place (matched on resolved path) rather
-than stacking a stale entry.
+rebuilt bundle refreshes it in place (matched on resolved path) rather than
+stacking a stale entry.
 
-## Config: an ordinary preferences domain
+## Config: a drop-in directory
 
-The allowlist is the system domain `dev.andre4ik3.amfi`
-(`/Library/Preferences/dev.andre4ik3.amfi.plist`), so `defaults` and nix-darwin
-can manage it too. Two keys:
+The allowlist is `/Library/AMFI/Entries/*.plist` — a root-owned drop-in
+directory (the `launchd`/`paths.d` model). Each file lists **code-requirement
+clauses** that are OR'd into amfid's restricted requirement:
 
 ```xml
-<key>AllowedCDHashes</key>            <!-- the only key the daemon reads -->
 <dict>
-    <key>com.example.myapp</key>
-    <array><string>d7e9d76eb308d40a44d5e8d86d47cec808072ed1</string></array>
+  <key>Requirements</key>
+  <array>
+    <string>cdhash H"d7e9d76eb308d40a44d5e8d86d47cec808072ed1"</string>
+    <string>identifier "com.example.app" and anchor apple generic and certificate leaf[subject.OU] = "AB12CD34EF"</string>
+  </array>
+  <key>Comment</key><string>Example.app, allowed by team ID</string>
 </dict>
-<key>Metadata</key>                   <!-- CLI sidecar: Type / Path / Resolved / Added -->
-<dict>…</dict>
 ```
 
-The daemon treats `AllowedCDHashes` as untrusted input and revalidates every
-hash, so a hand- or nix-written entry needs no `Metadata`. A nix-darwin example
-for a **stable** signed binary:
+amfi's own `allow`/`remove` entries live in `amfi.plist`; the daemon reads the
+`Requirements` of every file, validates each clause compiles (the same parse
+amfid applies, which also blocks injection — a clause that does not compile is
+skipped, not fatal), and recompiles the policy whenever the directory changes.
+Files must be root-owned and not writable by others, same as `/Library/LaunchDaemons`.
 
-```nix
-system.defaults.CustomSystemPreferences."dev.andre4ik3.amfi".AllowedCDHashes = {
-  "com.example.tool" = [ "d7e9d76eb308d40a44d5e8d86d47cec808072ed1" ];
-};
-```
+### Extending amfi from another package
 
-Note that cdhashes change on every rebuild, so declarative management fits
-stable binaries; use `amfi allow` for binaries you rebuild. Don't manage the
-same entry both ways — a `darwin-rebuild` would reset an imperative addition.
+Any installer can allow its own code by dropping a file into `Entries/` — no
+dependency on amfi's internals, just a plist with a `Requirements` array (ship
+it in your own `.pkg` payload). A cdhash pins one build; a `team + identifier`
+clause survives rebuilds. Clauses broader than a single cdhash are the
+installer's call — they run as root — and `amfi list` flags them.
 
 ## Files
 
@@ -113,16 +124,18 @@ same entry both ways — a `darwin-rebuild` would reset an imperative addition.
 | --- | --- |
 | `/usr/local/bin/amfi` | the binary |
 | `/Library/LaunchDaemons/dev.andre4ik3.amfi.plist` | the root daemon job |
-| `/Library/Preferences/dev.andre4ik3.amfi.plist` | the allowlist (this tool's config) |
+| `/Library/AMFI/Entries/*.plist` | the allowlist (`amfi.plist` + third-party drop-ins) |
 | `/Library/Preferences/com.apple.security.coderequirements.plist` | Apple's file; owned via `ManagedBy` |
 | `/Library/Logs/dev.andre4ik3.amfi.log` | daemon log |
 
 ## The daemon
 
-It sleeps in `kevent()` — no polling. It wakes only when `amfid` exits (to
-re-poke the fresh instance, which effectively pins a poked `amfid`) or when the
-config file changes (to apply edits). There is a brief window after an `amfid`
-restart before a fresh app launch is allowed; retry the launch.
+It sleeps in `kevent()` — no polling — waking only when `amfid` exits or the
+`Entries/` directory changes. amfid re-reads Apple's preference file only when
+it (re)launches, so when a stably running amfid will not adopt a change the
+daemon restarts it (`launchctl kickstart -k`) and re-asserts on the fresh
+instance. There is a brief window after an amfid restart before a fresh app
+launch is allowed; retry the launch.
 
 ## Build
 
