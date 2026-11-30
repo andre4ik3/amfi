@@ -1,0 +1,12 @@
+# 1. tear down the old service (from the system-preferences repo)
+cd ~/Developer/system-preferences && make uninstall
+
+# 2. install amfi
+cd ~/Developer/amfi && make install          # build + sudo amfi install
+
+# 3. re-allow System Preferences (recomputes its cdhash fresh — this is the "import")
+sudo amfi allow "/Applications/System Preferences.app"
+
+# 4. verify
+amfi status          # expect: policy live  yes
+open -a "System Preferences"

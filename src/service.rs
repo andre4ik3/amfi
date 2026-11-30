@@ -40,9 +40,9 @@ pub fn uninstall() -> Result<()> {
     rm(JOB)?;
     println!(
         "removed the daemon and the amfid policy.\n\
-         the config ({}) and {BINARY} remain; delete them to finish removing.\n\
+         the entries dir ({}) and {BINARY} remain; delete them to finish removing.\n\
          amfid keeps cached verdicts until it restarts.",
-        crate::config::FILE
+        crate::config::DIR
     );
     Ok(())
 }

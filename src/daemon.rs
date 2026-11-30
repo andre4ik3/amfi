@@ -5,7 +5,7 @@
 //! NOTE_EXIT effectively pins a poked amfid.
 
 use crate::amfid::Layout;
-use crate::apply::apply;
+use crate::apply;
 use crate::err::Result;
 use crate::sys::*;
 use crate::{bail, cf, config, ensure};
@@ -15,8 +15,14 @@ pub fn run() -> Result<()> {
     log("daemon starting");
 
     let layout = Layout::resolve()?;
-    reassert(&layout);
-    config::ensure_file()?;
+    config::ensure_dir()?;
+    config::migrate(); // carry old-store entries forward before the first apply
+    // Remember the requirement and amfid we last applied, to skip no-op events
+    // (a vnode watch on a cfprefsd-managed file fires spuriously) without
+    // churning amfid.
+    let mut last_req: Option<String> = None;
+    let mut last_pid: i32 = -1;
+    reconcile(&layout, true, &mut last_req, &mut last_pid);
 
     let kq = unsafe { kqueue() };
     ensure!(
@@ -25,7 +31,7 @@ pub fn run() -> Result<()> {
         std::io::Error::last_os_error()
     );
 
-    let mut cfg_fd = open_evtonly(config::FILE)?;
+    let mut cfg_fd = open_evtonly(config::DIR)?;
     watch_vnode(kq, cfg_fd)?;
     if let Some(pid) = find_amfid() {
         watch_proc(kq, pid)?;
@@ -54,7 +60,9 @@ pub fn run() -> Result<()> {
         match ev.filter {
             EVFILT_PROC if ev.fflags & NOTE_EXIT != 0 => {
                 log("amfid exited; re-asserting policy");
-                reassert(&layout);
+                // amfid is fresh; adopt without restarting it (a restart here
+                // would loop against this very handler).
+                reconcile(&layout, false, &mut last_req, &mut last_pid);
                 if let Some(pid) = find_amfid() {
                     let _ = watch_proc(kq, pid); // re-arm on the new amfid
                 }
@@ -64,24 +72,38 @@ pub fn run() -> Result<()> {
                 // cfprefsd replaces the file by rename, so the fd goes stale.
                 if ev.fflags & (NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE) != 0 {
                     unsafe { close(cfg_fd) };
-                    if let Ok(fd) = open_evtonly(config::FILE) {
-                        cfg_fd = fd;
-                        let _ = watch_vnode(kq, cfg_fd);
+                    if config::ensure_dir().is_ok() {
+                        if let Ok(fd) = open_evtonly(config::DIR) {
+                            cfg_fd = fd;
+                            let _ = watch_vnode(kq, cfg_fd);
+                        }
                     }
                 }
-                reassert(&layout);
+                reconcile(&layout, true, &mut last_req, &mut last_pid);
             }
             _ => {}
         }
     }
 }
 
-fn reassert(layout: &Layout) {
-    match apply(layout) {
-        Ok(a) => log(&format!(
-            "policy applied: {} cdhashes, amfid pid {}",
-            a.hash_count, a.amfid_pid
-        )),
+/// Apply the current policy unless amfid already holds it (same requirement,
+/// same amfid). `restart` lets a stuck, stably-running amfid be restarted; it is
+/// false on the amfid-exit path, where amfid is already fresh.
+fn reconcile(layout: &Layout, restart: bool, last_req: &mut Option<String>, last_pid: &mut i32) {
+    let req = match apply::requirement() {
+        Ok(r) => r,
+        Err(e) => return log(&format!("cannot compile requirement: {e}")),
+    };
+    if last_req.as_ref() == Some(&req) && find_amfid() == Some(*last_pid) {
+        return; // amfid already holds the current policy
+    }
+    let result = if restart { apply::apply(layout) } else { apply::reassert(layout) };
+    match result {
+        Ok(a) => {
+            *last_req = Some(req);
+            *last_pid = a.amfid_pid;
+            log(&format!("policy applied: {} clauses, amfid pid {}", a.clause_count, a.amfid_pid));
+        }
         Err(e) => log(&format!("apply failed: {e}")),
     }
 }

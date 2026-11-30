@@ -102,8 +102,8 @@ fn hashes(path: Option<&String>) -> Result<()> {
 fn requirement() -> Result<()> {
     let stock = codesign::stock_requirement()?;
     println!("stock:    {stock}");
-    let self_hashes = codesign::cdhashes(&std::env::current_exe()?)?;
-    let compiled = codesign::compile_requirement(&stock, &self_hashes)?;
+    let clauses = codesign::cdhash_clauses(&std::env::current_exe()?)?;
+    let compiled = codesign::compile_requirement(&stock, &clauses)?;
     println!("compiled: {compiled}");
     Ok(())
 }

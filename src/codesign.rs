@@ -173,28 +173,46 @@ pub fn stock_requirement() -> Result<String> {
     }
 }
 
-/// Build `(<stock>) or cdhash H"..." ...` and prove it compiles — the same
-/// check amfid applies, so a bad hash is rejected here instead of silently
-/// keeping the old policy.
-pub fn compile_requirement(stock: &str, hashes: &[String]) -> Result<String> {
+/// Build `(<stock>) or (clause) or (clause) …` from code-requirement clauses,
+/// validating each clause compiles on its own (which also blocks injection) so
+/// one bad clause from a drop-in file is skipped rather than breaking the whole
+/// policy. The combined requirement is proven to compile before it is returned.
+pub fn compile_requirement(stock: &str, clauses: &[String]) -> Result<String> {
     let mut text = format!("({stock})");
-    for h in hashes {
-        ensure!(
-            h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit()),
-            "cdhash must be exactly 40 hex characters: {h:?}"
-        );
-        text.push_str(&format!(" or cdhash H\"{}\"", h.to_lowercase()));
+    for clause in clauses {
+        let clause = clause.trim();
+        if clause.is_empty() {
+            continue;
+        }
+        let wrapped = format!("({clause})");
+        if compiles(&wrapped).is_err() {
+            eprintln!("amfi: skipping requirement clause that does not compile: {clause}");
+            continue;
+        }
+        text.push_str(" or ");
+        text.push_str(&wrapped);
     }
+    compiles(&text)?;
+    Ok(text)
+}
+
+/// Check that a requirement string compiles (the same parse amfid does).
+pub fn compiles(requirement: &str) -> Result<()> {
     unsafe {
-        let c = CString::new(text.clone())
+        let c = CString::new(requirement)
             .map_err(|_| crate::err::Error("NUL in requirement".into()))?;
         let cf = CFStringCreateWithCString(std::ptr::null(), c.as_ptr(), UTF8);
         ensure!(!cf.is_null(), "cannot form requirement string");
         let mut parsed: SecRequirementRef = std::ptr::null();
         let st = SecRequirementCreateWithString(cf, DEFAULT, &mut parsed);
         CFRelease(cf);
-        ensure!(st == 0, "requirement does not compile ({st})");
+        ensure!(st == 0, "requirement clause does not compile ({st})");
         CFRelease(parsed);
     }
-    Ok(text)
+    Ok(())
+}
+
+/// The cdhash clauses for a signed path (bundle main executable or Mach-O file).
+pub fn cdhash_clauses(path: &std::path::Path) -> Result<Vec<String>> {
+    Ok(cdhashes(path)?.iter().map(|h| format!("cdhash H\"{h}\"")).collect())
 }

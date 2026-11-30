@@ -91,13 +91,6 @@ extern "C" {
         user: CFStringRef,
         host: CFStringRef,
     ) -> CFTypeRef;
-    fn CFPreferencesSetValue(
-        key: CFStringRef,
-        value: CFTypeRef,
-        app: CFStringRef,
-        user: CFStringRef,
-        host: CFStringRef,
-    );
     fn CFPreferencesSynchronize(app: CFStringRef, user: CFStringRef, host: CFStringRef) -> bool;
     static kCFPreferencesAnyUser: CFStringRef;
     static kCFPreferencesAnyHost: CFStringRef;
@@ -256,23 +249,6 @@ pub fn pref_get(app: &str, key: &str) -> Option<Val> {
         CFRelease(a);
         CFRelease(k);
         out
-    }
-}
-
-/// Set (or, with `None`, remove) one key of the system-wide domain, then flush.
-/// Requires root for a `/Library/Preferences` domain.
-pub fn pref_set(app: &str, key: &str, val: Option<&Val>) -> bool {
-    unsafe {
-        let (a, k) = (cfstr(app), cfstr(key));
-        let v = val.map(|v| to_cf(v)).unwrap_or(std::ptr::null());
-        CFPreferencesSetValue(k, v, a, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
-        if !v.is_null() {
-            CFRelease(v);
-        }
-        let ok = CFPreferencesSynchronize(a, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
-        CFRelease(a);
-        CFRelease(k);
-        ok
     }
 }
 

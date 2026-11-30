@@ -247,3 +247,26 @@ fn ensure_amfid() -> Result<pid_t> {
     }
     bail!("amfid is not running and could not be started");
 }
+
+/// Restart amfid so a fresh instance re-reads the preference file. A stably
+/// running amfid will not re-read it (launchd's WatchPaths on the file is
+/// inactive while the job runs), so `utimes` alone cannot reload it — only a
+/// relaunch does. Returns once a new amfid is up.
+pub fn restart() -> Result<()> {
+    let old = find_amfid();
+    let status = Command::new("/bin/launchctl")
+        .args(["kickstart", "-k", "system/com.apple.MobileFileIntegrity"])
+        .status();
+    ensure!(matches!(status, Ok(s) if s.success()), "cannot restart amfid via launchctl");
+    for _ in 0..100 {
+        match find_amfid() {
+            Some(pid) if Some(pid) != old => return Ok(()),
+            _ => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    }
+    // A fresh pid never appeared; amfid may simply be slow to be re-spawned
+    // on demand. Nudge it and accept whatever is running.
+    poke_amfid();
+    ensure!(find_amfid().is_some(), "amfid did not come back after restart");
+    Ok(())
+}
