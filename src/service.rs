@@ -76,7 +76,7 @@ fn write_job() -> Result<()> {
     d.insert("KeepAlive".to_string(), Val::Bool(true));
     d.insert(
         "ProcessType".to_string(),
-        Val::Str("Background".to_string()),
+        Val::Str("Interactive".to_string()),
     );
     d.insert("StandardOutPath".to_string(), Val::Str(LOG.to_string()));
     d.insert("StandardErrorPath".to_string(), Val::Str(LOG.to_string()));
@@ -85,12 +85,13 @@ fn write_job() -> Result<()> {
     util::write_atomic(Path::new(JOB), &xml, 0o644)
 }
 
+/// Load the job fresh: launchd keeps a loaded job's definition, so a changed plist
+/// takes effect only through bootout + bootstrap (kickstart reuses the old one).
 fn bootstrap() -> Result<()> {
     if loaded() {
-        run(&["kickstart", "-k", &format!("system/{LABEL}")])
-    } else {
-        run(&["bootstrap", "system", JOB])
+        run(&["bootout", &format!("system/{LABEL}")])?;
     }
+    run(&["bootstrap", "system", JOB])
 }
 
 fn loaded() -> bool {
