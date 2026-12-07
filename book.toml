@@ -1,0 +1,8 @@
+[book]
+title = "amfi"
+authors = ["andre4ik3"]
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "book"
