@@ -21,7 +21,7 @@ use security_framework::os::macos::code_signing::{Flags, SecRequirement, SecStat
 use security_framework_sys::code_signing::{
     SecRequirementRef, SecStaticCodeCheckValidity, SecStaticCodeRef,
 };
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::str::FromStr;
 
@@ -131,7 +131,7 @@ pub fn compiles(requirement: &str) -> anyhow::Result<()> {
 }
 
 /// The cdhash clauses for a signed path (bundle main executable or Mach-O file).
-pub fn cdhash_clauses(path: &Path) -> anyhow::Result<HashSet<String>> {
+pub fn cdhash_clauses(path: &Path) -> anyhow::Result<BTreeSet<String>> {
     Ok(cdhashes(path)?
         .iter()
         .map(|h| format!("cdhash H\"{h}\""))

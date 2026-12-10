@@ -188,10 +188,7 @@ pub fn remove(key: &str) -> anyhow::Result<()> {
 /// `amfi list`
 pub fn list() -> anyhow::Result<()> {
     let config = Configuration::load();
-    let entries = config.entries();
-    let mut entries: Vec<_> = entries.iter().collect();
-    entries.sort_by_key(|(key, _)| *key);
-    for (entity, exceptions) in entries {
+    for (entity, exceptions) in config.entries() {
         println!("{}", entity.blue().bold());
         if exceptions.requirements.is_empty() {
             println!("  {}", "(no entries)".dimmed());

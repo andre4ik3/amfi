@@ -11,7 +11,7 @@ use anyhow::Context;
 use atomicwrites::{AllowOverwrite, AtomicFile};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CStr;
 use std::fs;
 use std::fs::OpenOptions;
@@ -38,7 +38,7 @@ pub enum EntryKind {
 #[serde(rename_all = "PascalCase")]
 pub struct Entry {
     pub name: String,
-    pub clauses: HashSet<String>,
+    pub clauses: BTreeSet<String>,
     pub kind: EntryKind,
     pub path: Option<String>,
     pub resolved: Option<String>,
@@ -51,7 +51,7 @@ pub struct Entry {
 pub struct Exceptions {
     /// The actual list of requirements, just a list of strings.
     #[serde(default)]
-    pub requirements: HashSet<String>,
+    pub requirements: BTreeSet<String>,
 
     /// Private metadata only! Not to be trusted, necessarily! Not to be used by 3rd parties, either
     #[serde(default)]
@@ -59,14 +59,14 @@ pub struct Exceptions {
 }
 
 #[derive(Default)]
-pub struct Configuration(HashMap<String, Exceptions>);
+pub struct Configuration(BTreeMap<String, Exceptions>);
 
 impl Configuration {
     pub fn load() -> Self {
         let Ok(dir) = fs::read_dir(DIR) else {
             return Default::default();
         };
-        let mut entries = HashMap::new();
+        let mut entries = BTreeMap::new();
         for file in dir.flatten() {
             let path = file.path();
             let Some(stem) = file
@@ -101,7 +101,7 @@ impl Configuration {
         Self(entries)
     }
 
-    pub fn entries(&self) -> &HashMap<String, Exceptions> {
+    pub fn entries(&self) -> &BTreeMap<String, Exceptions> {
         &self.0
     }
 
