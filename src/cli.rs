@@ -1,4 +1,4 @@
-use crate::apply::apply;
+use crate::apply::{IfStuck, apply};
 use crate::config::{Configuration, EntryKind};
 use crate::{codesign, config, sys};
 use chrono::Utc;
@@ -90,7 +90,7 @@ pub fn allow(a: &AllowArgs) -> anyhow::Result<()> {
     exceptions.entries.push(entry.clone());
     exceptions.entries.sort_by(|a, b| a.name.cmp(&b.name));
     config::save_own(exceptions)?;
-    apply(config)?;
+    apply(config, IfStuck::Restart)?;
     let n = entry.clauses.len();
     println!(
         "✓ Allowed {} ({} clause{})",
@@ -178,7 +178,7 @@ pub fn remove(key: &str) -> anyhow::Result<()> {
     match found {
         None => anyhow::bail!("no amfi entry matches {key:?}"),
         Some(name) => {
-            apply(config)?;
+            apply(config, IfStuck::Restart)?;
             println!("✓ Removed {}", name.purple().bold());
             Ok(())
         }

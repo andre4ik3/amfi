@@ -69,6 +69,11 @@ impl Configuration {
         let mut entries = BTreeMap::new();
         for file in dir.flatten() {
             let path = file.path();
+
+            if path.extension().and_then(|s| s.to_str()) != Some("plist") {
+                continue;
+            }
+
             let Some(stem) = file
                 .file_name()
                 .to_string_lossy()
@@ -81,10 +86,6 @@ impl Configuration {
                 );
                 continue;
             };
-
-            if path.extension().and_then(|s| s.to_str()) != Some("plist") {
-                continue;
-            }
 
             if !secure_file(&path) {
                 log::warn!("file is insecure, skipping: {}", path.display());

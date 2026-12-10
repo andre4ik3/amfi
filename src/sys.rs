@@ -1,11 +1,3 @@
-//! System interface: thin helpers over the `libc` and `mach2` crates — the
-//! "never faults" task-memory reads, the amfid/PAC helpers, and the re-exports
-//! used across the crate. The ObjC runtime is reached directly through `objc2`
-//! at its two call sites (src/amfid.rs, src/codesign.rs); the Security and
-//! CoreFoundation surface lives in src/codesign.rs and src/cf.rs.
-
-#![allow(clippy::upper_case_acronyms)]
-
 use std::ffi::CStr;
 
 use mach2::kern_return::{KERN_SUCCESS, kern_return_t};

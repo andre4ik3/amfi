@@ -5,6 +5,7 @@
 //! NOTE_EXIT effectively pins a poked amfid.
 
 use crate::amfid::find;
+use crate::apply::IfStuck;
 use crate::config;
 use crate::config::Configuration;
 use crate::sys::*;
@@ -22,7 +23,7 @@ pub fn run() -> anyhow::Result<()> {
     config::ensure_dir()?;
     let mut last_req: Option<String> = None;
     let mut last_pid: i32 = -1;
-    reconcile(true, &mut last_req, &mut last_pid);
+    reconcile(IfStuck::Restart, &mut last_req, &mut last_pid);
 
     let kq = unsafe { kqueue() };
     anyhow::ensure!(
@@ -62,7 +63,7 @@ pub fn run() -> anyhow::Result<()> {
                 log::info!("amfid exited; re-asserting policy");
                 // amfid is fresh; adopt without restarting it (a restart here
                 // would loop against this very handler).
-                reconcile(false, &mut last_req, &mut last_pid);
+                reconcile(IfStuck::Leave, &mut last_req, &mut last_pid);
                 if let Some(pid) = find() {
                     let _ = watch_proc(kq, pid); // re-arm on the new amfid
                 }
@@ -79,7 +80,7 @@ pub fn run() -> anyhow::Result<()> {
                         let _ = watch_vnode(kq, cfg_fd);
                     }
                 }
-                reconcile(true, &mut last_req, &mut last_pid);
+                reconcile(IfStuck::Restart, &mut last_req, &mut last_pid);
             }
             _ => {}
         }
@@ -87,9 +88,9 @@ pub fn run() -> anyhow::Result<()> {
 }
 
 /// Apply the current policy unless amfid already holds it (same requirement,
-/// same amfid). `restart` lets a stuck, stably-running amfid be restarted; it is
-/// false on the amfid-exit path, where amfid is already fresh.
-fn reconcile(restart: bool, last_req: &mut Option<String>, last_pid: &mut i32) {
+/// same amfid). `if_stuck` is forwarded to `apply`: `Restart` on startup and
+/// config changes, `Leave` on the amfid-exit path where amfid is already fresh.
+fn reconcile(if_stuck: IfStuck, last_req: &mut Option<String>, last_pid: &mut i32) {
     let config = Configuration::load();
     let clauses = config.requirements();
     let req = match codesign::compile_requirement(&clauses) {
@@ -99,12 +100,7 @@ fn reconcile(restart: bool, last_req: &mut Option<String>, last_pid: &mut i32) {
     if last_req.as_ref() == Some(&req) && find() == Some(*last_pid) {
         return; // amfid already holds the current policy
     }
-    let result = if restart {
-        apply::apply(config)
-    } else {
-        apply::reassert(config)
-    };
-    match result {
+    match apply::apply(config, if_stuck) {
         Ok(a) => {
             *last_req = Some(req);
             *last_pid = a.amfid_pid;
