@@ -6,8 +6,8 @@
 
 use crate::amfid::Layout;
 use crate::apply;
+use crate::config;
 use crate::sys::*;
-use crate::{config};
 
 pub fn run() -> anyhow::Result<()> {
     anyhow::ensure!(is_root(), "the daemon must run as root");

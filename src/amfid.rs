@@ -31,8 +31,9 @@ impl Layout {
             if dlopen(cstr(FRAMEWORK).as_ptr(), RTLD_NOW).is_null() {
                 anyhow::bail!("dlopen AppleMobileFileIntegrity failed");
             }
-            let class = AnyClass::get(c"AMFIRequirementsManager")
-                .ok_or_else(|| anyhow::anyhow!("class {MANAGER_CLASS} not found - {UNSUPPORTED}"))?;
+            let class = AnyClass::get(c"AMFIRequirementsManager").ok_or_else(|| {
+                anyhow::anyhow!("class {MANAGER_CLASS} not found - {UNSUPPORTED}")
+            })?;
             let off_restricted = ivar_offset(class, "_restrictedRequirement")?;
             let off_unsafe = ivar_offset(class, "_allowUnsafeDynamicLinking")?;
             let off_internal = ivar_offset(class, "_isRunningInternalBuild")?;

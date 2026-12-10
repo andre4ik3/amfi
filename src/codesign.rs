@@ -5,8 +5,8 @@
 //! crate; three symbols it does not bind (signing-info extraction and the
 //! requirement-to-string call) are declared below.
 
-use anyhow::Context;
 use crate::sys::{cstr, dlopen, RTLD_NOW};
+use anyhow::Context;
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, TCFType};
 use core_foundation::data::{CFData, CFDataRef};

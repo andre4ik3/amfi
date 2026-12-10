@@ -186,8 +186,8 @@ fn save_own(entries: &[Entry]) -> anyhow::Result<()> {
         ("Requirements", Val::Arr(requirements)),
         ("Entries", Val::Dict(meta)),
     ]);
-    let xml = cf::plist_to_xml(&root)
-        .ok_or_else(|| anyhow::anyhow!("cannot serialize amfi.plist"))?;
+    let xml =
+        cf::plist_to_xml(&root).ok_or_else(|| anyhow::anyhow!("cannot serialize amfi.plist"))?;
     crate::util::write_atomic(Path::new(OWN), &xml, 0o644)
 }
 
