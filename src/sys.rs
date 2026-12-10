@@ -50,18 +50,18 @@ pub fn mach_err(kr: kern_return_t) -> String {
 /// Read `len` bytes from `task` at `addr` into `buf`. Never faults.
 pub unsafe fn vm_read(task: mach_port_t, addr: u64, buf: *mut u8, len: usize) -> bool {
     let mut got: u64 = 0;
-    mach2::vm::mach_vm_read_overwrite(task, addr, len as u64, buf as u64, &mut got) == KERN_SUCCESS
-        && got == len as u64
+    unsafe { mach2::vm::mach_vm_read_overwrite(task, addr, len as u64, buf as u64, &mut got) == KERN_SUCCESS
+        && got == len as u64 }
 }
 
 pub unsafe fn read_u64(task: mach_port_t, addr: u64) -> Option<u64> {
     let mut v: u64 = 0;
-    vm_read(task, addr, &mut v as *mut u64 as *mut u8, 8).then_some(v)
+    unsafe { vm_read(task, addr, &mut v as *mut u64 as *mut u8, 8).then_some(v) }
 }
 
 pub unsafe fn read_u8(task: mach_port_t, addr: u64) -> Option<u8> {
     let mut v: u8 = 0;
-    vm_read(task, addr, &mut v, 1).then_some(v)
+   unsafe { vm_read(task, addr, &mut v, 1).then_some(v) }
 }
 
 /// The usable virtual-address bits, for stripping pointer-authentication bits

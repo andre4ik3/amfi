@@ -1,4 +1,4 @@
-# amfi
+# AMFI Exceptions Tool
 
 A tool for selectively granting specific binaries access to private entitlements.
 

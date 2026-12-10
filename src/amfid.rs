@@ -79,7 +79,7 @@ unsafe fn singleton_slot(class: &AnyClass, local: *mut AnyObject) -> anyhow::Res
     let mut have = [false; 32];
     let mut found = 0u64;
     for i in 0..64isize {
-        let w = *code.offset(i);
+        let w = unsafe { *code.offset(i) };
         if (w & 0x9F00_0000) == 0x9000_0000 {
             // ADRP Xd, #imm
             let rd = (w & 0x1F) as usize;
@@ -87,7 +87,7 @@ unsafe fn singleton_slot(class: &AnyClass, local: *mut AnyObject) -> anyhow::Res
             if imm & (1 << 20) != 0 {
                 imm -= 1 << 21;
             }
-            let pc = code.offset(i) as u64;
+            let pc = unsafe { code.offset(i) } as u64;
             page[rd] = (pc & !0xFFF).wrapping_add((imm << 12) as u64);
             have[rd] = true;
         } else if (w & 0xFFC0_0000) == 0xF940_0000 {
@@ -97,7 +97,7 @@ unsafe fn singleton_slot(class: &AnyClass, local: *mut AnyObject) -> anyhow::Res
                 continue;
             }
             let slot = page[rn].wrapping_add((((w >> 10) & 0xFFF) * 8) as u64);
-            if read_u64(mach_task_self(), slot) == Some(local as u64) {
+            if unsafe { read_u64(mach_task_self(), slot) } == Some(local as u64) {
                 found = slot;
             }
         } else if w == 0xD65F_0FFF || w == 0xD65F_03C0 {

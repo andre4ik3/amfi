@@ -41,7 +41,7 @@ const SIGNING_INFORMATION: u32 = 1 << 1;
 
 // Not bound by security-framework-sys; declared here against the Security
 // framework it already links.
-extern "C" {
+unsafe extern "C" {
     static kSecCodeInfoCdHashes: CFStringRef;
     fn SecCodeCopySigningInformation(
         code: SecStaticCodeRef,

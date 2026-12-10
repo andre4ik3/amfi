@@ -1,22 +1,9 @@
 [package]
 name = "amfi"
 version = "0.1.0"
-edition = "2021"
-description = "Allowlist ad-hoc signed binaries to carry Apple-private entitlements, via an amfid policy daemon"
-license = "MIT"
-rust-version = "1.96"
+edition = "2024"
+license = "Unlicense"
 
-[[bin]]
-name = "amfi"
-path = "src/main.rs"
-
-# Vetted, ubiquitous Apple/system bindings only. The -sys crates are raw symbol
-# declarations with no logic of their own; core-foundation / security-framework
-# add thin RAII wrappers, and objc2 is the typed ObjC runtime (used directly in
-# src/amfid.rs and src/codesign.rs). This runs as root and pokes amfid's heap, so
-# the project's own logic sits in src/sys.rs, src/cf.rs and src/codesign.rs over
-# these — not in any dependency. Three code-signing symbols these crates do not
-# bind are still declared by hand in src/codesign.rs.
 [dependencies]
 anyhow = "1.0.105"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
