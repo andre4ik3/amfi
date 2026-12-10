@@ -9,6 +9,7 @@
 
 use anyhow::Context;
 use atomicwrites::{AllowOverwrite, AtomicFile};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
@@ -16,7 +17,6 @@ use std::fs;
 use std::fs::OpenOptions;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
-use chrono::{DateTime, Utc};
 
 const DIR: &str = "/Library/AMFI/Exceptions";
 pub const C_DIR: &CStr = c"/Library/AMFI/Exceptions";
@@ -111,8 +111,8 @@ impl Configuration {
     }
 
     /// Gets our own exceptions.
-    pub fn own(&self) -> Exceptions {
-        self.0.get(OWN_KEY).cloned().unwrap_or_default()
+    pub fn own(&mut self) -> &mut Exceptions {
+        self.0.entry(OWN_KEY.to_string()).or_default()
     }
 }
 
@@ -131,7 +131,11 @@ pub fn save_own(exceptions: &Exceptions) -> anyhow::Result<()> {
     ensure_dir()?;
 
     let mut exceptions = exceptions.clone();
-    exceptions.requirements = exceptions.entries.iter().flat_map(|e| e.clauses.clone()).collect();
+    exceptions.requirements = exceptions
+        .entries
+        .iter()
+        .flat_map(|e| e.clauses.clone())
+        .collect();
 
     let mut options = OpenOptions::new();
     options.write(true).create_new(true).mode(0o644);

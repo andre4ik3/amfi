@@ -5,7 +5,6 @@
 //! crate; three symbols it does not bind (signing-info extraction and the
 //! requirement-to-string call) are declared below.
 
-use std::collections::HashSet;
 use crate::amfid::CS_DEFAULT_REQUIREMENT;
 use anyhow::Context;
 use core_foundation::array::CFArray;
@@ -22,6 +21,7 @@ use security_framework::os::macos::code_signing::{Flags, SecRequirement, SecStat
 use security_framework_sys::code_signing::{
     SecRequirementRef, SecStaticCodeCheckValidity, SecStaticCodeRef,
 };
+use std::collections::HashSet;
 use std::path::Path;
 use std::str::FromStr;
 
@@ -110,7 +110,9 @@ pub fn cdhashes(path: &Path) -> anyhow::Result<Vec<String>> {
 /// validating each clause compiles on its own (which also blocks injection) so
 /// one bad clause from a drop-in file is skipped rather than breaking the whole
 /// policy. The combined requirement is proven to compile before it is returned.
-pub fn compile_requirement(clauses: impl IntoIterator<Item = impl AsRef<str>>) -> anyhow::Result<String> {
+pub fn compile_requirement(
+    clauses: impl IntoIterator<Item = impl AsRef<str>>,
+) -> anyhow::Result<String> {
     let mut text = format!("({})", CS_DEFAULT_REQUIREMENT.as_str());
     for clause in clauses {
         text.push_str(" or (");

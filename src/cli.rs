@@ -82,14 +82,14 @@ pub fn allow(a: &AllowArgs) -> anyhow::Result<()> {
     for clause in &entry.clauses {
         codesign::compiles(&format!("({clause})"))?; // reject a bad clause before writing
     }
-    let config = Configuration::load();
-    let mut exceptions = config.own();
+    let mut config = Configuration::load();
+    let exceptions = config.own();
     exceptions.entries.retain(|e| {
         e.name != entry.name && !(entry.resolved.is_some() && e.resolved == entry.resolved)
     });
     exceptions.entries.push(entry.clone());
     exceptions.entries.sort_by(|a, b| a.name.cmp(&b.name));
-    config::save_own(&exceptions)?;
+    config::save_own(exceptions)?;
     apply(config)?;
     let n = entry.clauses.len();
     println!(
@@ -159,8 +159,8 @@ fn build_entry(a: &AllowArgs) -> anyhow::Result<config::Entry> {
 /// `amfi remove <name | path | cdhash>`
 pub fn remove(key: &str) -> anyhow::Result<()> {
     require_root("remove")?;
-    let config = Configuration::load();
-    let mut exceptions = config.own();
+    let mut config = Configuration::load();
+    let exceptions = config.own();
     let found = exceptions
         .entries
         .iter()
@@ -173,7 +173,7 @@ pub fn remove(key: &str) -> anyhow::Result<()> {
         .map(|e| e.name.clone());
     if let Some(ref name) = found {
         exceptions.entries.retain(|e| &e.name != name);
-        config::save_own(&exceptions)?;
+        config::save_own(exceptions)?;
     }
     match found {
         None => anyhow::bail!("no amfi entry matches {key:?}"),

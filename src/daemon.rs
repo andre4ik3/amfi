@@ -6,15 +6,14 @@
 
 use crate::amfid::find;
 use crate::config;
+use crate::config::Configuration;
 use crate::sys::*;
 use crate::{apply, codesign};
 use libc::{
-    EVFILT_PROC, EVFILT_VNODE,
-    EV_ADD, EV_CLEAR, EV_ENABLE, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXIT,
+    EV_ADD, EV_CLEAR, EV_ENABLE, EVFILT_PROC, EVFILT_VNODE, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXIT,
     NOTE_EXTEND, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY, kevent, kqueue,
 };
 use std::ffi::CStr;
-use crate::config::Configuration;
 
 pub fn run() -> anyhow::Result<()> {
     anyhow::ensure!(is_root(), "the daemon must run as root");

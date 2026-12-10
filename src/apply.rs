@@ -8,9 +8,9 @@
 //! restarts amfid so a fresh instance reads the new policy.
 
 use crate::amfid::{self, Amfid};
+use crate::config::Configuration;
 use crate::{codesign, prefs};
 use std::time::{Duration, Instant};
-use crate::config::Configuration;
 
 pub struct Applied {
     pub amfid_pid: i32,
