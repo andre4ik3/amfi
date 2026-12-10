@@ -1,8 +1,7 @@
 use crate::amfid::Layout;
 use crate::apply::apply;
 use crate::cf::{self, Val};
-use crate::err::Result;
-use crate::{bail, codesign, config, prefs, sys};
+use crate::{codesign, config, prefs, sys};
 use chrono::Utc;
 use clap::{ArgGroup, Args, Parser, Subcommand};
 use std::path::{Path, PathBuf};
@@ -72,16 +71,16 @@ pub struct AllowArgs {
     identifier: Option<String>,
 }
 
-fn require_root(action: &str) -> Result<()> {
+fn require_root(action: &str) -> anyhow::Result<()> {
     if !sys::is_root() {
-        bail!("`amfi {action}` needs root; run it with sudo");
+        anyhow::bail!("`amfi {action}` needs root; run it with sudo");
     }
     Ok(())
 }
 
 /// `amfi allow …` — add an entry (a cdhash, a raw requirement clause, or a
 /// team/identifier rule) and make amfid adopt it.
-pub fn allow(a: &AllowArgs) -> Result<()> {
+pub fn allow(a: &AllowArgs) -> anyhow::Result<()> {
     require_root("allow")?;
     let entry = build_entry(a)?;
     for clause in &entry.clauses {
@@ -109,13 +108,13 @@ pub fn allow(a: &AllowArgs) -> Result<()> {
     }
 }
 
-fn build_entry(a: &AllowArgs) -> Result<config::Entry> {
+fn build_entry(a: &AllowArgs) -> anyhow::Result<config::Entry> {
     let now = Some(Utc::now().timestamp() as f64);
     // clap's required `mode` group guarantees exactly one of these is set.
     if let Some(hash) = &a.hash {
         let hash = hash.to_lowercase();
         if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            bail!("a cdhash is exactly 40 hex characters");
+            anyhow::bail!("a cdhash is exactly 40 hex characters");
         }
         Ok(config::Entry {
             clauses: vec![format!("cdhash H\"{hash}\"")],
@@ -165,10 +164,10 @@ fn build_entry(a: &AllowArgs) -> Result<config::Entry> {
 }
 
 /// `amfi remove <name | path | cdhash>`
-pub fn remove(key: &str) -> Result<()> {
+pub fn remove(key: &str) -> anyhow::Result<()> {
     require_root("remove")?;
     match config::remove(key)? {
-        None => bail!("no amfi entry matches {key:?}"),
+        None => anyhow::bail!("no amfi entry matches {key:?}"),
         Some(name) => {
             let layout = Layout::resolve()?;
             apply(&layout)?;
@@ -179,7 +178,7 @@ pub fn remove(key: &str) -> Result<()> {
 }
 
 /// `amfi list`
-pub fn list() -> Result<()> {
+pub fn list() -> anyhow::Result<()> {
     let own = config::load_own();
     let third = config::third_party();
     if own.is_empty() && third.is_empty() {
@@ -191,20 +190,20 @@ pub fn list() -> Result<()> {
         let src = e.path.as_deref().unwrap_or("-");
         println!("{}  [{}]  added {}  {}", e.name, e.kind, when, src);
         for c in &e.clauses {
-            println!("    {}{c}", breadth_hint(c));
+            println!("    {c}");
         }
     }
     for (file, clauses) in third {
         println!("{file}  [drop-in]");
         for c in &clauses {
-            println!("    {}{c}", breadth_hint(c));
+            println!("    {c}");
         }
     }
     Ok(())
 }
 
 /// `amfi status`
-pub fn status() -> Result<()> {
+pub fn status() -> anyhow::Result<()> {
     let enforcement = sysctl_int("vm.cs_system_enforcement");
     println!(
         "code-signing enforcement      {}",
@@ -254,9 +253,9 @@ pub fn status() -> Result<()> {
 }
 
 /// Classify a path and build its cdhash clauses.
-fn describe(path: &Path) -> Result<config::Entry> {
+fn describe(path: &Path) -> anyhow::Result<config::Entry> {
     if !path.exists() {
-        bail!("no such path: {}", path.display());
+        anyhow::bail!("no such path: {}", path.display());
     }
     let resolved = std::fs::canonicalize(path)?;
     let is_bundle = resolved.is_dir();
@@ -276,16 +275,6 @@ fn describe(path: &Path) -> Result<config::Entry> {
         resolved: Some(resolved.display().to_string()),
         added: Some(Utc::now().timestamp() as f64),
     })
-}
-
-/// A marker for clauses broader than a single binary, so `list` makes the grant
-/// visible.
-fn breadth_hint(clause: &str) -> &'static str {
-    if clause.trim_start().starts_with("cdhash") {
-        ""
-    } else {
-        "⚠ broad: "
-    }
 }
 
 /// The CFBundleIdentifier of a bundle, if it has one.

@@ -5,14 +5,12 @@ mod cli;
 mod codesign;
 mod config;
 mod daemon;
-mod err;
 mod prefs;
 mod sys;
 mod util;
 
 use clap::Parser;
 use cli::{Cli, Cmd};
-use err::Result;
 
 fn main() {
     // Default to info so the daemon's progress lands in its log without
@@ -40,7 +38,7 @@ fn main() {
 }
 
 /// Read-only diagnostic: resolve the layout, attach amfid, report its state.
-fn probe() -> Result<()> {
+fn probe() -> anyhow::Result<()> {
     let layout = amfid::Layout::resolve()?;
     let amfid = amfid::Amfid::attach(&layout)?;
     println!("amfid pid                     {}", amfid.pid());
@@ -57,7 +55,7 @@ fn probe() -> Result<()> {
 }
 
 /// Diagnostic: print the cdhashes of a path.
-fn hashes(path: &std::path::Path) -> Result<()> {
+fn hashes(path: &std::path::Path) -> anyhow::Result<()> {
     for h in codesign::cdhashes(path)? {
         println!("{h}");
     }
@@ -65,7 +63,7 @@ fn hashes(path: &std::path::Path) -> Result<()> {
 }
 
 /// Diagnostic: print the stock requirement and the compiled requirement for it.
-fn requirement() -> Result<()> {
+fn requirement() -> anyhow::Result<()> {
     let stock = codesign::stock_requirement()?;
     println!("stock:    {stock}");
     let clauses = codesign::cdhash_clauses(&std::env::current_exe()?)?;

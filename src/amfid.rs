@@ -4,9 +4,7 @@
 //! only write is a single BOOL into a malloc'd heap object (no code patching,
 //! so `vm.cs_system_enforcement` is irrelevant).
 
-use crate::err::Result;
 use crate::sys::*;
-use crate::{bail, ensure};
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{msg_send, sel};
 use std::process::Command;
@@ -15,10 +13,6 @@ const FRAMEWORK: &str =
     "/System/Library/PrivateFrameworks/AppleMobileFileIntegrity.framework/AppleMobileFileIntegrity";
 const MANAGER_CLASS: &str = "AMFIRequirementsManager";
 const UNSUPPORTED: &str = "this macOS build is not supported (amfid layout changed)";
-
-fn err(msg: String) -> crate::err::Error {
-    crate::err::Error(msg)
-}
 
 /// Offsets and addresses resolved once, in this process, from the live ObjC
 /// runtime — never hardcoded. A layout change is an error, not a wild write.
@@ -32,19 +26,19 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn resolve() -> Result<Layout> {
+    pub fn resolve() -> anyhow::Result<Layout> {
         unsafe {
             if dlopen(cstr(FRAMEWORK).as_ptr(), RTLD_NOW).is_null() {
-                bail!("dlopen AppleMobileFileIntegrity failed");
+                anyhow::bail!("dlopen AppleMobileFileIntegrity failed");
             }
             let class = AnyClass::get(c"AMFIRequirementsManager")
-                .ok_or_else(|| err(format!("class {MANAGER_CLASS} not found — {UNSUPPORTED}")))?;
+                .ok_or_else(|| anyhow::anyhow!("class {MANAGER_CLASS} not found - {UNSUPPORTED}"))?;
             let off_restricted = ivar_offset(class, "_restrictedRequirement")?;
             let off_unsafe = ivar_offset(class, "_allowUnsafeDynamicLinking")?;
             let off_internal = ivar_offset(class, "_isRunningInternalBuild")?;
 
             let local: *mut AnyObject = msg_send![class, sharedManager];
-            ensure!(
+            anyhow::ensure!(
                 !local.is_null(),
                 "+[{MANAGER_CLASS} sharedManager] returned nil"
             );
@@ -62,10 +56,10 @@ impl Layout {
     }
 }
 
-unsafe fn ivar_offset(class: &AnyClass, name: &str) -> Result<u64> {
+unsafe fn ivar_offset(class: &AnyClass, name: &str) -> anyhow::Result<u64> {
     let iv = class
         .instance_variable(cstr(name).as_c_str())
-        .ok_or_else(|| err(format!("ivar {name} not found — {UNSUPPORTED}")))?;
+        .ok_or_else(|| anyhow::anyhow!(format!("ivar {name} not found — {UNSUPPORTED}")))?;
     Ok(iv.offset() as u64)
 }
 
@@ -74,10 +68,10 @@ unsafe fn ivar_offset(class: &AnyClass, name: &str) -> Result<u64> {
 /// process just built. The slot lives in the dyld shared cache at the same VA
 /// in every process (confirmed across arch), so amfid's singleton is at the
 /// same address this resolves.
-unsafe fn singleton_slot(class: &AnyClass, local: *mut AnyObject) -> Result<u64> {
+unsafe fn singleton_slot(class: &AnyClass, local: *mut AnyObject) -> anyhow::Result<u64> {
     let m = class
         .class_method(sel!(sharedManager))
-        .ok_or_else(|| err(format!("no +sharedManager method — {UNSUPPORTED}")))?;
+        .ok_or_else(|| anyhow::anyhow!(format!("no +sharedManager method — {UNSUPPORTED}")))?;
     let code = m.implementation() as usize as *const u32;
 
     let mut page = [0u64; 32];
@@ -109,7 +103,7 @@ unsafe fn singleton_slot(class: &AnyClass, local: *mut AnyObject) -> Result<u64>
             break; // retab / ret
         }
     }
-    ensure!(
+    anyhow::ensure!(
         found != 0,
         "could not find singleton slot in +sharedManager — {UNSUPPORTED}"
     );
@@ -130,12 +124,12 @@ impl Amfid {
 
     /// Find amfid (starting it if needed), take its task port, locate and
     /// validate its AMFIRequirementsManager singleton.
-    pub fn attach(layout: &Layout) -> Result<Amfid> {
+    pub fn attach(layout: &Layout) -> anyhow::Result<Amfid> {
         let pid = ensure_amfid()?;
         let mut task: mach_port_t = 0;
         let kr = unsafe { task_for_pid(mach_task_self(), pid, &mut task) };
         if kr != KERN_SUCCESS {
-            bail!(
+            anyhow::bail!(
                 "task_for_pid({pid}): {}\n       needs root and SIP debugging restrictions off \
                  (csrutil disable, or `csrutil enable --without debug`)",
                 mach_err(kr)
@@ -143,20 +137,20 @@ impl Amfid {
         }
 
         let mut remote = unsafe { read_u64(task, layout.slot) }
-            .ok_or_else(|| crate::err::Error("cannot read singleton slot in amfid".into()))?;
+            .ok_or_else(|| anyhow::anyhow!("cannot read singleton slot in amfid"))?;
         if remote == 0 {
             // amfid is up but has not validated anything yet; nudge it.
             poke_amfid();
             std::thread::sleep(std::time::Duration::from_millis(200));
             remote = unsafe { read_u64(task, layout.slot) }.unwrap_or(0);
         }
-        ensure!(remote != 0, "amfid has not created its {MANAGER_CLASS} yet");
+        anyhow::ensure!(remote != 0, "amfid has not created its {MANAGER_CLASS} yet");
         let manager = remote & layout.pac;
 
         // An ObjC object here, not a stale word: its isa's class bits must match.
         let remote_isa = unsafe { read_u64(task, manager) }
-            .ok_or_else(|| crate::err::Error("cannot read manager isa".into()))?;
-        ensure!(
+            .ok_or_else(|| anyhow::anyhow!("cannot read manager isa"))?;
+        anyhow::ensure!(
             (remote_isa & ISA_CLASS_MASK)
                 == (layout.class as *const AnyClass as u64 & ISA_CLASS_MASK),
             "object in amfid is not an {MANAGER_CLASS} — {UNSUPPORTED}"
@@ -164,48 +158,48 @@ impl Amfid {
 
         let amfid = Amfid { task, pid, manager };
         // Both BOOL ivars must actually read as booleans.
-        ensure!(
+        anyhow::ensure!(
             amfid.gate(layout)? <= 1 && amfid.unsafe_linking(layout)? <= 1,
             "{MANAGER_CLASS} ivars do not read as booleans — {UNSUPPORTED}"
         );
         Ok(amfid)
     }
 
-    fn byte(&self, off: u64) -> Result<u8> {
+    fn byte(&self, off: u64) -> anyhow::Result<u8> {
         unsafe { read_u8(self.task, self.manager + off) }
-            .ok_or_else(|| crate::err::Error("amfid disappeared during read".into()))
+            .ok_or_else(|| anyhow::anyhow!("amfid disappeared during read"))
     }
 
     /// `_isRunningInternalBuild` — the gate that makes amfid read the preference.
-    pub fn gate(&self, l: &Layout) -> Result<u8> {
+    pub fn gate(&self, l: &Layout) -> anyhow::Result<u8> {
         self.byte(l.off_internal)
     }
 
-    pub fn unsafe_linking(&self, l: &Layout) -> Result<u8> {
+    pub fn unsafe_linking(&self, l: &Layout) -> anyhow::Result<u8> {
         self.byte(l.off_unsafe)
     }
 
     /// The pointer value of `_restrictedRequirement`; changes when amfid adopts
     /// a new requirement, which is how adoption is confirmed.
-    pub fn restricted_requirement(&self, l: &Layout) -> Result<u64> {
+    pub fn restricted_requirement(&self, l: &Layout) -> anyhow::Result<u64> {
         unsafe { read_u64(self.task, self.manager + l.off_restricted) }
-            .ok_or_else(|| crate::err::Error("amfid disappeared during read".into()))
+            .ok_or_else(|| anyhow::anyhow!("amfid disappeared during read"))
     }
 
     /// Write one byte into the manager, reading it back to confirm. Never writes
     /// what is already there.
-    pub fn set_gate(&self, l: &Layout, value: u8) -> Result<()> {
+    pub fn set_gate(&self, l: &Layout, value: u8) -> anyhow::Result<()> {
         let addr = self.manager + l.off_internal;
         if self.byte(l.off_internal)? == value {
             return Ok(());
         }
         let kr = unsafe { mach_vm_write(self.task, addr, &value as *const u8 as usize, 1) };
-        ensure!(
+        anyhow::ensure!(
             kr == KERN_SUCCESS,
             "write to amfid failed: {}",
             mach_err(kr)
         );
-        ensure!(
+        anyhow::ensure!(
             self.byte(l.off_internal)? == value,
             "gate write did not take"
         );
@@ -229,7 +223,7 @@ fn poke_amfid() {
     }
 }
 
-fn ensure_amfid() -> Result<pid_t> {
+fn ensure_amfid() -> anyhow::Result<pid_t> {
     if let Some(pid) = find_amfid() {
         return Ok(pid);
     }
@@ -247,19 +241,19 @@ fn ensure_amfid() -> Result<pid_t> {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    bail!("amfid is not running and could not be started");
+    anyhow::bail!("amfid is not running and could not be started");
 }
 
 /// Restart amfid so a fresh instance re-reads the preference file. A stably
 /// running amfid will not re-read it (launchd's WatchPaths on the file is
 /// inactive while the job runs), so `utimes` alone cannot reload it — only a
 /// relaunch does. Returns once a new amfid is up.
-pub fn restart() -> Result<()> {
+pub fn restart() -> anyhow::Result<()> {
     let old = find_amfid();
     let status = Command::new("/bin/launchctl")
         .args(["kickstart", "-k", "system/com.apple.MobileFileIntegrity"])
         .status();
-    ensure!(
+    anyhow::ensure!(
         matches!(status, Ok(s) if s.success()),
         "cannot restart amfid via launchctl"
     );
@@ -272,7 +266,7 @@ pub fn restart() -> Result<()> {
     // A fresh pid never appeared; amfid may simply be slow to be re-spawned
     // on demand. Nudge it and accept whatever is running.
     poke_amfid();
-    ensure!(
+    anyhow::ensure!(
         find_amfid().is_some(),
         "amfid did not come back after restart"
     );

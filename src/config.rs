@@ -8,7 +8,6 @@
 //! gate, same as `/Library/LaunchDaemons`.
 
 use crate::cf::{self, Val};
-use crate::err::Result;
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -118,7 +117,7 @@ pub fn third_party() -> Vec<(String, Vec<String>)> {
 
 /// Insert or replace `entry`, also dropping any existing entry that resolves to
 /// the same path (so re-allowing a rebuilt bundle refreshes in place).
-pub fn upsert(entry: Entry) -> Result<()> {
+pub fn upsert(entry: Entry) -> anyhow::Result<()> {
     let mut entries = load_own();
     entries.retain(|e| {
         e.name != entry.name && !(entry.resolved.is_some() && e.resolved == entry.resolved)
@@ -129,7 +128,7 @@ pub fn upsert(entry: Entry) -> Result<()> {
 }
 
 /// Remove the entry matching `key` by name, resolved path, or contained clause.
-pub fn remove(key: &str) -> Result<Option<String>> {
+pub fn remove(key: &str) -> anyhow::Result<Option<String>> {
     let mut entries = load_own();
     let found = entries
         .iter()
@@ -148,7 +147,7 @@ pub fn remove(key: &str) -> Result<Option<String>> {
 }
 
 /// Ensure the drop-in directory exists, root-owned and not writable by others.
-pub fn ensure_dir() -> Result<()> {
+pub fn ensure_dir() -> anyhow::Result<()> {
     let dir = Path::new(DIR);
     if !dir.exists() {
         std::fs::create_dir_all(dir)?;
@@ -158,7 +157,7 @@ pub fn ensure_dir() -> Result<()> {
     Ok(())
 }
 
-fn save_own(entries: &[Entry]) -> Result<()> {
+fn save_own(entries: &[Entry]) -> anyhow::Result<()> {
     ensure_dir()?;
     let mut requirements = Vec::new();
     let mut meta = BTreeMap::new();
@@ -188,7 +187,7 @@ fn save_own(entries: &[Entry]) -> Result<()> {
         ("Entries", Val::Dict(meta)),
     ]);
     let xml = cf::plist_to_xml(&root)
-        .ok_or_else(|| crate::err::Error("cannot serialize amfi.plist".into()))?;
+        .ok_or_else(|| anyhow::anyhow!("cannot serialize amfi.plist"))?;
     crate::util::write_atomic(Path::new(OWN), &xml, 0o644)
 }
 

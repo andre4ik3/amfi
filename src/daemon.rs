@@ -6,12 +6,11 @@
 
 use crate::amfid::Layout;
 use crate::apply;
-use crate::err::Result;
 use crate::sys::*;
-use crate::{bail, config, ensure};
+use crate::{config};
 
-pub fn run() -> Result<()> {
-    ensure!(is_root(), "the daemon must run as root");
+pub fn run() -> anyhow::Result<()> {
+    anyhow::ensure!(is_root(), "the daemon must run as root");
     log::info!("daemon starting");
 
     let layout = Layout::resolve()?;
@@ -21,7 +20,7 @@ pub fn run() -> Result<()> {
     reconcile(&layout, true, &mut last_req, &mut last_pid);
 
     let kq = unsafe { kqueue() };
-    ensure!(
+    anyhow::ensure!(
         kq >= 0,
         "kqueue() failed: {}",
         std::io::Error::last_os_error()
@@ -47,7 +46,7 @@ pub fn run() -> Result<()> {
             if std::io::Error::last_os_error().raw_os_error() == Some(4) {
                 continue; // EINTR
             }
-            bail!("kevent() failed: {}", std::io::Error::last_os_error());
+            anyhow::bail!("kevent() failed: {}", std::io::Error::last_os_error());
         }
         if n == 0 {
             continue;
@@ -112,10 +111,10 @@ fn reconcile(layout: &Layout, restart: bool, last_req: &mut Option<String>, last
     }
 }
 
-fn open_evtonly(path: &str) -> Result<i32> {
+fn open_evtonly(path: &str) -> anyhow::Result<i32> {
     let c = cstr(path);
     let fd = unsafe { open(c.as_ptr(), O_EVTONLY) };
-    ensure!(
+    anyhow::ensure!(
         fd >= 0,
         "cannot open {path} to watch: {}",
         std::io::Error::last_os_error()
@@ -123,7 +122,7 @@ fn open_evtonly(path: &str) -> Result<i32> {
     Ok(fd)
 }
 
-fn watch_vnode(kq: i32, fd: i32) -> Result<()> {
+fn watch_vnode(kq: i32, fd: i32) -> anyhow::Result<()> {
     let ev = KEvent {
         ident: fd as usize,
         filter: EVFILT_VNODE,
@@ -135,7 +134,7 @@ fn watch_vnode(kq: i32, fd: i32) -> Result<()> {
     register(kq, &ev)
 }
 
-fn watch_proc(kq: i32, pid: i32) -> Result<()> {
+fn watch_proc(kq: i32, pid: i32) -> anyhow::Result<()> {
     let ev = KEvent {
         ident: pid as usize,
         filter: EVFILT_PROC,
@@ -147,9 +146,9 @@ fn watch_proc(kq: i32, pid: i32) -> Result<()> {
     register(kq, &ev)
 }
 
-fn register(kq: i32, ev: &KEvent) -> Result<()> {
+fn register(kq: i32, ev: &KEvent) -> anyhow::Result<()> {
     let rc = unsafe { kevent(kq, ev, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
-    ensure!(
+    anyhow::ensure!(
         rc >= 0,
         "kevent register failed: {}",
         std::io::Error::last_os_error()

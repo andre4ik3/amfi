@@ -1,6 +1,5 @@
 //! Shared file helpers.
 
-use crate::err::Result;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -8,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 /// Write `bytes` to `path` atomically as root:wheel with `mode`: a temp sibling
 /// is written, fsynced, chowned, then renamed over the target.
-pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> anyhow::Result<()> {
     let tmp = tmp_sibling(path);
-    let result = (|| -> Result<()> {
+    let result = (|| -> anyhow::Result<()> {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(bytes)?;
         f.flush()?;

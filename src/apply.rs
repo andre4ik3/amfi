@@ -8,8 +8,7 @@
 //! restarts amfid so a fresh instance reads the new policy.
 
 use crate::amfid::{self, Amfid, Layout};
-use crate::err::Result;
-use crate::{bail, codesign, config, prefs};
+use crate::{codesign, config, prefs};
 use std::time::{Duration, Instant};
 
 pub struct Applied {
@@ -19,24 +18,24 @@ pub struct Applied {
 
 /// The compiled requirement for the current config — used to detect no-op
 /// re-asserts without touching amfid.
-pub fn requirement() -> Result<String> {
+pub fn requirement() -> anyhow::Result<String> {
     let clauses = config::all_clauses();
     codesign::compile_requirement(&codesign::stock_requirement()?, &clauses)
 }
 
 /// Reconcile, restarting amfid if a stably running instance will not adopt.
 /// Used by the CLI and the daemon's config path.
-pub fn apply(layout: &Layout) -> Result<Applied> {
+pub fn apply(layout: &Layout) -> anyhow::Result<Applied> {
     reconcile(layout, true)
 }
 
 /// Reconcile without restarting amfid — for the daemon's amfid-exit handler,
 /// where amfid is already fresh and a restart would loop.
-pub fn reassert(layout: &Layout) -> Result<Applied> {
+pub fn reassert(layout: &Layout) -> anyhow::Result<Applied> {
     reconcile(layout, false)
 }
 
-fn reconcile(layout: &Layout, may_restart: bool) -> Result<Applied> {
+fn reconcile(layout: &Layout, may_restart: bool) -> anyhow::Result<Applied> {
     let clauses = config::all_clauses();
     let requirement = codesign::compile_requirement(&codesign::stock_requirement()?, &clauses)?;
     prefs::ensure_ours_or_absent()?;
@@ -59,13 +58,13 @@ fn reconcile(layout: &Layout, may_restart: bool) -> Result<Applied> {
             });
         }
     }
-    bail!("amfid did not adopt the policy");
+    anyhow::bail!("amfid did not adopt the policy");
 }
 
 /// Set the gate, trigger a reload, and wait for amfid to adopt the preference
 /// (its requirement changes and unsafe linking stays off). Returns the amfid pid
 /// on success, or None on timeout.
-fn try_adopt(layout: &Layout, timeout: Duration) -> Result<Option<i32>> {
+fn try_adopt(layout: &Layout, timeout: Duration) -> anyhow::Result<Option<i32>> {
     // amfid is launch-on-demand and can pressure-exit at any moment. If it
     // vanishes while we are attaching or reading it, that is not a failure: a
     // fresh instance is coming and the caller re-attaches. Treat every amfid

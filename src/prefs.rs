@@ -6,9 +6,8 @@
 //! explicit key is load-bearing. `ManagedBy` marks the file as ours.
 
 use crate::cf::{self, Val};
-use crate::err::Result;
 use crate::sys::{cstr, utimes};
-use crate::{bail, ensure, util};
+use crate::util;
 use std::fs;
 use std::path::Path;
 
@@ -17,14 +16,14 @@ pub const PREFS_PATH: &str = "/Library/Preferences/com.apple.security.coderequir
 pub const MANAGED_BY: &str = "dev.andre4ik3.amfi";
 
 /// The tool that owns the preference file, or `None` if it does not exist.
-pub fn owner() -> Result<Option<String>> {
+pub fn owner() -> anyhow::Result<Option<String>> {
     let path = Path::new(PREFS_PATH);
     if !path.exists() {
         return Ok(None);
     }
     let bytes = fs::read(path)?;
     let val = cf::plist_from_bytes(&bytes)
-        .ok_or_else(|| crate::err::Error(format!("{PREFS_PATH}: not a readable plist")))?;
+        .ok_or_else(|| anyhow::anyhow!("{PREFS_PATH}: not a readable plist"))?;
     Ok(val
         .as_dict()
         .and_then(|d| d.get("ManagedBy"))
@@ -33,11 +32,11 @@ pub fn owner() -> Result<Option<String>> {
 }
 
 /// Refuse to touch the file if another tool owns it.
-pub fn ensure_ours_or_absent() -> Result<()> {
+pub fn ensure_ours_or_absent() -> anyhow::Result<()> {
     match owner()? {
         None => Ok(()),
         Some(ref m) if m == MANAGED_BY => Ok(()),
-        Some(other) => bail!(
+        Some(other) => anyhow::bail!(
             "{PREFS_PATH} is managed by {other:?}, not this tool; refusing to replace it.\n\
              remove that tool's service first, then install amfi on a clean slate."
         ),
@@ -45,21 +44,21 @@ pub fn ensure_ours_or_absent() -> Result<()> {
 }
 
 /// Atomically write the preference file with the given requirement.
-pub fn write(requirement: &str) -> Result<()> {
+pub fn write(requirement: &str) -> anyhow::Result<()> {
     let dict = Val::dict([
         ("ManagedBy", MANAGED_BY.into()),
         ("Entitlements", requirement.into()),
         ("AllowUnsafeDynamicLinking", false.into()),
     ]);
     let xml = cf::plist_to_xml(&dict)
-        .ok_or_else(|| crate::err::Error("cannot serialize the preference plist".into()))?;
+        .ok_or_else(|| anyhow::anyhow!("cannot serialize the preference plist"))?;
     util::write_atomic(Path::new(PREFS_PATH), &xml, 0o644)
 }
 
 /// Touch the file so launchd's watch pokes amfid to reload it.
-pub fn trigger_reload() -> Result<()> {
+pub fn trigger_reload() -> anyhow::Result<()> {
     let c = cstr(PREFS_PATH);
-    ensure!(
+    anyhow::ensure!(
         unsafe { utimes(c.as_ptr(), std::ptr::null()) } == 0,
         "cannot touch {PREFS_PATH}"
     );
