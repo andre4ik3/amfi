@@ -56,11 +56,24 @@ in
         "/nix/store/abcdef-hello-1.0.0/bin/hello"
       ];
     };
+
+    hashes = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[0-9a-f]{40}");
+      description = ''
+        List of cdhashes to exempt from AMFI.
+      '';
+      default = [ ];
+      example = [
+        "07326075c24502196f893a09628c740b3e769a8f"
+      ];
+    };
   };
 
   config = lib.mkIf cfg.enable {
     # for the CLI
     environment.systemPackages = [ cfg.package ];
+
+    services.amfi.requirements = map (hash: ''cdhash H"${hash}"'') cfg.hashes;
 
     launchd.daemons.amfi = {
       serviceConfig = {

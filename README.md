@@ -1,39 +1,90 @@
 # amfi
 
-Allowlist ad-hoc signed binaries to carry Apple-private (`com.apple.private.*`) entitlements on
-macOS, without patching any code. `amfi` adds a build's cdhash to the requirement `amfid` enforces
-for restricted entitlements, and a daemon keeps `amfid` on that policy across restarts and boots.
-Nothing else on the machine is loosened. It's what lets locally built Miri and Midori run.
+A tool for selectively granting specific binaries access to private entitlements.
 
-The documentation is an mdBook in [`docs/`](docs/index.md): `./docs.sh` serves it,
-`./docs.sh build` writes it to `book/`.
+## How does it work?
+
+Based on the technique of [amfi-allow], it turns out `amfid` has a variable
+corresponding to whether the build is Apple-internal, and if so, it enables
+reading an extra plist[^1] that overrides the default code signing
+requirements (aka the requirement of being signed by Apple).
+
+This tool is just a wrapper around that mechanism, that adds a few extra
+things:
+
+- A stable drop-in directory, `/Library/AMFI/Exceptions`, where you can throw
+  plists that have arbitrary [code requirements]. Useful in package installers
+  to write their own requirements there for software they install that needs
+  private entitlements
+
+- An `amfi` CLI that can *just* allow any binary with private entitlements to
+  run, using `sudo amfi allow ./binary` (it's that easy!)
+
+- A watcher around `amfid`'s lifecycle that makes sure the requirements
+  actually went through, and reapplying them if it restarts
+
+- Ensuring that Apple's default requirements for Apple-signed, entitled code,
+  remain (to not break normal 3rd-party signed code)
 
 ## Requirements
 
-- Apple Silicon.
-- SIP's debugging restrictions off: `csrutil disable`, or `csrutil enable --without debug`.
-- `sudo` for everything that changes the policy.
+Of course, it needs at the very least SIP debugging restrictions disabled:
 
-## Install
-
-```sh
-make pkg && sudo installer -pkg build/pkg/amfi-*.pkg -target /   # the package
+```
+csrutil enable --without debug
 ```
 
-On nix-darwin, enable `services.amfi` from the flake's module instead of the package.
+The package installer checks that SIP debugging restrictions are disabled
+before allowing installation.
 
-## Use
+Do note that any disablement of SIP, even partially, will disable some things,
+notably:
 
-```sh
-sudo amfi allow ./MyApp.app            # a bundle's main executable, or a Mach-O file
-sudo amfi allow --hash <cdhash>        # a raw cdhash
-amfi list
-sudo amfi remove com.example.myapp     # by name (as list shows it), path, or cdhash
-sudo amfi status
+- iOS apps (they are FairPlay-encrypted)
+- Apple Pay (it will still work from a paired iPhone/Watch)
+- Web DRM in Safari (Netflix in 4K) <!-- TODO: fact check status? -->
+
+## Installation
+
+A package installer (`.pkg`) is available that you can build using `make pkg`.
+It also includes a component package that you can include in distribution
+packages ("metapackages"/`.mpkg`) if your software requires it.
+
+There is also a Nix-Darwin module, that you can include and use like this:
+
+```nix
+{ pkgs, ... }:
+
+{
+  services.amfi = {
+    enable = true;
+
+    paths = [
+      "${pkgs.hello}/bin/hello"
+      # path to any binary (accessible from build sandbox) that will auto get
+      # hashed and added to requirements
+    ];
+
+    hashes = [
+      "07326075c24502196f893a09628c740b3e769a8f"
+      # any arbitrary cdhash, you can get one from `amfi hash ./path/to/binary`
+    ];
+
+    requirements = [
+      ''identifier = com.example.myapp'' # any binary with this ID is allowed (bad idea..)
+      ''anchor trusted'' # any binary signed by *any* trusted cert is allowed (also bad idea..)
+      # any arbitrary code requirementinstaller 
+      # 
+    ];
+  };
+}
 ```
 
-Uninstall by removing the package's files (or disabling `services.amfi`); see
-[Removing](docs/install.md#removing).
+## License
 
-Other packages can allow their own code by installing a plist with a `Requirements` array into
-`/Library/AMFI/Exceptions/`; see [Drop-in files](docs/drop-ins.md).
+[Unlicense].
+
+[amfi-allow]: https://github.com/Lakr233/amfi-allow
+[code requirements]: https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/RequirementLang/RequirementLang.html
+[Unlicense]: https://unlicense.org/
+[^1]: `/Library/Preferences/com.apple.security.coderequirements.plist`
