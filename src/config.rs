@@ -7,6 +7,8 @@
 //! Files must be root-owned and not writable by others — that is the privilege
 //! gate, same as `/Library/LaunchDaemons`.
 
+use crate::amfid::CS_DEFAULT_REQUIREMENT;
+use crate::codesign::CsRequirement;
 use anyhow::Context;
 use atomicwrites::{AllowOverwrite, AtomicFile};
 use chrono::{DateTime, Utc};
@@ -17,6 +19,7 @@ use std::fs;
 use std::fs::OpenOptions;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
+use std::str::FromStr;
 
 const DIR: &str = "/Library/AMFI/Exceptions";
 pub const C_DIR: &CStr = c"/Library/AMFI/Exceptions";
@@ -38,7 +41,7 @@ pub enum EntryKind {
 #[serde(rename_all = "PascalCase")]
 pub struct Entry {
     pub name: String,
-    pub clauses: BTreeSet<String>,
+    pub clauses: BTreeSet<CsRequirement>,
     pub kind: EntryKind,
     pub path: Option<String>,
     pub resolved: Option<String>,
@@ -51,7 +54,7 @@ pub struct Entry {
 pub struct Exceptions {
     /// The actual list of requirements, just a list of strings.
     #[serde(default)]
-    pub requirements: BTreeSet<String>,
+    pub requirements: BTreeSet<CsRequirement>,
 
     /// Private metadata only! Not to be trusted, necessarily! Not to be used by 3rd parties, either
     #[serde(default)]
@@ -106,9 +109,16 @@ impl Configuration {
         &self.0
     }
 
-    /// Returns a list of all requirements from every file loaded in the configuration.
-    pub fn requirements(&self) -> Vec<&String> {
-        self.0.values().flat_map(|e| &e.requirements).collect()
+    /// Returns a single requirement encompassing all requirements from every file loaded in the
+    /// configuration, as well as Apple's stock requirement.
+    pub fn requirements(&self) -> anyhow::Result<CsRequirement> {
+        let mut text = format!("({})", CS_DEFAULT_REQUIREMENT.as_str());
+        for clause in self.0.values().flat_map(|e| &e.requirements) {
+            text.push_str(" or (");
+            text.push_str(&clause.to_string());
+            text.push(')');
+        }
+        CsRequirement::from_str(&text)
     }
 
     /// Gets our own exceptions.
@@ -128,10 +138,10 @@ pub fn ensure_dir() -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn save_own(exceptions: &Exceptions) -> anyhow::Result<()> {
+// TODO: this taking a &mut is kinda ass
+pub fn save_own(exceptions: &mut Exceptions) -> anyhow::Result<()> {
     ensure_dir()?;
 
-    let mut exceptions = exceptions.clone();
     exceptions.requirements = exceptions
         .entries
         .iter()

@@ -5,11 +5,12 @@
 //! NOTE_EXIT effectively pins a poked amfid.
 
 use crate::amfid::find;
+use crate::apply;
 use crate::apply::IfStuck;
+use crate::codesign::CsRequirement;
 use crate::config;
 use crate::config::Configuration;
 use crate::sys::*;
-use crate::{apply, codesign};
 use libc::{
     EV_ADD, EV_CLEAR, EV_ENABLE, EVFILT_PROC, EVFILT_VNODE, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXIT,
     NOTE_EXTEND, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY, kevent, kqueue,
@@ -21,7 +22,7 @@ pub fn run() -> anyhow::Result<()> {
     log::info!("daemon starting");
 
     config::ensure_dir()?;
-    let mut last_req: Option<String> = None;
+    let mut last_req: Option<CsRequirement> = None;
     let mut last_pid: i32 = -1;
     reconcile(IfStuck::Restart, &mut last_req, &mut last_pid);
 
@@ -90,12 +91,11 @@ pub fn run() -> anyhow::Result<()> {
 /// Apply the current policy unless amfid already holds it (same requirement,
 /// same amfid). `if_stuck` is forwarded to `apply`: `Restart` on startup and
 /// config changes, `Leave` on the amfid-exit path where amfid is already fresh.
-fn reconcile(if_stuck: IfStuck, last_req: &mut Option<String>, last_pid: &mut i32) {
+fn reconcile(if_stuck: IfStuck, last_req: &mut Option<CsRequirement>, last_pid: &mut i32) {
     let config = Configuration::load();
-    let clauses = config.requirements();
-    let req = match codesign::compile_requirement(&clauses) {
-        Ok(r) => r,
-        Err(e) => return log::error!("cannot compile requirement: {e}"),
+    let req = match config.requirements() {
+        Ok(req) => req,
+        Err(err) => return log::error!("cannot compile requirement: {err}"),
     };
     if last_req.as_ref() == Some(&req) && find() == Some(*last_pid) {
         return; // amfid already holds the current policy
@@ -103,12 +103,8 @@ fn reconcile(if_stuck: IfStuck, last_req: &mut Option<String>, last_pid: &mut i3
     match apply::apply(config, if_stuck) {
         Ok(a) => {
             *last_req = Some(req);
-            *last_pid = a.amfid_pid;
-            log::info!(
-                "policy applied: {} clauses, amfid pid {}",
-                a.clause_count,
-                a.amfid_pid
-            );
+            *last_pid = a;
+            log::info!("policy applied: amfid pid {}", a);
         }
         Err(e) => log::error!("apply failed: {e}"),
     }

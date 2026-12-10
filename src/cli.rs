@@ -1,26 +1,68 @@
 use crate::apply::{IfStuck, apply};
+use crate::codesign::{CdHash, CsRequirement, cdhashes};
 use crate::config::{Configuration, EntryKind};
-use crate::{codesign, config, sys};
+use crate::{config, sys};
+use anyhow::Context;
 use chrono::Utc;
-use clap::{ArgGroup, Args, Parser, Subcommand};
-use colored::{ColoredString, Colorize};
+use clap::{Args, Parser, Subcommand};
+use colored::Colorize;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 #[derive(Parser)]
-#[command(
-    name = "amfi",
-    version,
-    about = "Allowlist ad-hoc signed binaries to carry Apple-private entitlements",
-    after_help = "allow and remove need sudo"
-)]
+#[command(name = "amfi", version, about = "AMFI Exceptions Tool")]
 pub struct Cli {
     #[command(subcommand)]
     pub cmd: Cmd,
 }
 
 #[derive(Subcommand)]
+enum AllowCmd {
+    /// Add a path (an executable or a bundle), automatically computing its cdhashes
+    Path {
+        /// The path of the executable or bundle to add
+        path: PathBuf,
+    },
+    /// Add a Developer ID team identifier
+    Team {
+        /// The Developer ID team identifier to add
+        identifier: String,
+    },
+    /// Add a raw code directory hash
+    Hash {
+        /// The raw code directory hash to add
+        hash: CdHash,
+    },
+    /// Add a raw requirement
+    Requirement {
+        /// The raw requirement to add
+        requirement: CsRequirement,
+        /// An optional name to better identify this requirement.
+        name: Option<String>,
+    },
+}
+
+#[derive(Args)]
+pub struct AllowArgs {
+    #[command(subcommand)]
+    cmd: Option<AllowCmd>,
+
+    #[arg(required = true)]
+    path: Option<PathBuf>,
+}
+
+impl AllowArgs {
+    fn resolve(self) -> AllowCmd {
+        self.cmd.unwrap_or_else(|| AllowCmd::Path {
+            path: self.path.unwrap(),
+        })
+    }
+}
+
+#[derive(Subcommand)]
 pub enum Cmd {
     /// Allowlist a bundle's main executable, a Mach-O file, a cdhash, or a rule
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Allow(AllowArgs),
     /// Drop an allowlist entry (by name, path, or cdhash)
     Remove {
@@ -44,29 +86,6 @@ pub enum Cmd {
     },
 }
 
-/// One of `<path>`, `--hash`, `--requirement`, or `--team` picks the entry kind.
-#[derive(Args)]
-#[command(group = ArgGroup::new("mode").required(true).args(["path", "hash", "requirement", "team"]))]
-pub struct AllowArgs {
-    /// A bundle's main executable or a Mach-O file
-    path: Option<String>,
-    /// A raw 40-hex cdhash
-    #[arg(long, value_name = "CDHASH")]
-    hash: Option<String>,
-    /// A code-requirement clause
-    #[arg(long, value_name = "CLAUSE")]
-    requirement: Option<String>,
-    /// Name for a --requirement entry
-    #[arg(long)]
-    name: Option<String>,
-    /// A team identifier (with --identifier)
-    #[arg(long, requires = "identifier", value_name = "TEAMID")]
-    team: Option<String>,
-    /// A bundle identifier (with --team)
-    #[arg(long)]
-    identifier: Option<String>,
-}
-
 fn require_root(action: &str) -> anyhow::Result<()> {
     if !sys::is_root() {
         anyhow::bail!("`amfi {action}` needs root; run it with sudo");
@@ -76,12 +95,69 @@ fn require_root(action: &str) -> anyhow::Result<()> {
 
 /// `amfi allow …` — add an entry (a cdhash, a raw requirement clause, or a
 /// team/identifier rule) and make amfid adopt it.
-pub fn allow(a: &AllowArgs) -> anyhow::Result<()> {
+pub fn allow(a: AllowArgs) -> anyhow::Result<()> {
     require_root("allow")?;
-    let entry = build_entry(a)?;
-    for clause in &entry.clauses {
-        codesign::compiles(&format!("({clause})"))?; // reject a bad clause before writing
-    }
+    let now = Some(Utc::now());
+    let entry = match a.resolve() {
+        AllowCmd::Path { path } => {
+            anyhow::ensure!(path.exists(), "no such path: {}", path.display());
+            let resolved = std::fs::canonicalize(&path).context("while resolving path")?;
+            let is_bundle = resolved.is_dir();
+
+            let clauses = cdhashes(&resolved)?
+                .into_iter()
+                .map(CsRequirement::from)
+                .collect();
+
+            let name = bundle_id(&resolved)
+                .or_else(|| {
+                    resolved
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| resolved.display().to_string());
+            config::Entry {
+                name,
+                clauses,
+                kind: if is_bundle {
+                    EntryKind::Bundle
+                } else {
+                    EntryKind::File
+                },
+                path: Some(path.display().to_string()),
+                resolved: Some(resolved.display().to_string()),
+                added: Some(Utc::now()),
+            }
+        }
+        AllowCmd::Team { identifier } => {
+            let clause =
+                format!("anchor apple generic and certificate leaf[subject.OU] = \"{identifier}\"");
+            config::Entry {
+                clauses: [CsRequirement::from_str(&clause)?].into_iter().collect(),
+                name: identifier.to_string(),
+                kind: EntryKind::Team,
+                path: None,
+                resolved: None,
+                added: now,
+            }
+        }
+        AllowCmd::Hash { hash } => config::Entry {
+            name: hash.to_string(),
+            clauses: [CsRequirement::from(hash)].into_iter().collect(),
+            kind: EntryKind::Hash,
+            path: None,
+            resolved: None,
+            added: now,
+        },
+        AllowCmd::Requirement { name, requirement } => config::Entry {
+            clauses: [requirement.clone()].into_iter().collect(),
+            name: name.unwrap_or_else(|| requirement.hash()),
+            kind: EntryKind::Requirement,
+            path: None,
+            resolved: None,
+            added: now,
+        },
+    };
     let mut config = Configuration::load();
     let exceptions = config.own();
     exceptions.entries.retain(|e| {
@@ -101,61 +177,6 @@ pub fn allow(a: &AllowArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn build_entry(a: &AllowArgs) -> anyhow::Result<config::Entry> {
-    let now = Some(Utc::now());
-    // clap's required `mode` group guarantees exactly one of these is set.
-    if let Some(hash) = &a.hash {
-        let hash = hash.to_lowercase();
-        if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            anyhow::bail!("a cdhash is exactly 40 hex characters");
-        }
-        Ok(config::Entry {
-            clauses: [format!("cdhash H\"{hash}\"")].into_iter().collect(),
-            name: hash,
-            kind: EntryKind::Hash,
-            path: None,
-            resolved: None,
-            added: now,
-        })
-    } else if let Some(clause) = &a.requirement {
-        codesign::compiles(&format!("({clause})"))?;
-        let name = a.name.clone().unwrap_or_else(|| {
-            format!(
-                "requirement:{}",
-                clause.chars().take(24).collect::<String>()
-            )
-        });
-        Ok(config::Entry {
-            clauses: [clause.clone()].into_iter().collect(),
-            name,
-            kind: EntryKind::Requirement,
-            path: None,
-            resolved: None,
-            added: now,
-        })
-    } else if let Some(team) = &a.team {
-        let identifier = a
-            .identifier
-            .as_deref()
-            .expect("clap: --team requires --identifier");
-        let clause = format!(
-            "identifier \"{identifier}\" and anchor apple generic and certificate leaf[subject.OU] = \"{team}\""
-        );
-        Ok(config::Entry {
-            clauses: [clause].into_iter().collect(),
-            name: identifier.to_string(),
-            kind: EntryKind::Team,
-            path: None,
-            resolved: None,
-            added: now,
-        })
-    } else {
-        describe(Path::new(
-            a.path.as_deref().expect("clap: a mode is required"),
-        ))
-    }
-}
-
 /// `amfi remove <name | path | cdhash>`
 pub fn remove(key: &str) -> anyhow::Result<()> {
     require_root("remove")?;
@@ -168,7 +189,7 @@ pub fn remove(key: &str) -> anyhow::Result<()> {
             e.name == key
                 || e.resolved.as_deref() == Some(key)
                 || e.path.as_deref() == Some(key)
-                || e.clauses.iter().any(|c| c == key || c.contains(key))
+                || e.clauses.iter().any(|c| c.to_string() == key)
         })
         .map(|e| e.name.clone());
     if let Some(ref name) = found {
@@ -195,7 +216,7 @@ pub fn list() -> anyhow::Result<()> {
             continue;
         }
         for requirement in &exceptions.requirements {
-            println!("  {}", requirement.green().bold());
+            println!("  {}", requirement.to_string().green().bold());
             if entity == config::OWN_KEY {
                 for entry in exceptions
                     .entries
@@ -251,18 +272,19 @@ pub fn status() -> anyhow::Result<()> {
         let amfid = crate::amfid::Amfid::attach()?;
         println!();
         println!("{:<34} {}", "amfid: PID", amfid.pid());
+        let b = amfid.is_running_internal_build()? == 1;
         println!(
             "{:<34} {}",
             "amfid: _isRunningInternalBuild",
-            yes_no(amfid.is_running_internal_build()? == 1)
+            if b { "Yes".green() } else { "No".red() }.bold()
         );
         println!(
             "{:<34} {}",
             "amfid: _allowUnsafeDynamicLinking",
             if amfid.allow_unsafe_dynamic_linking()? == 0 {
-                "no".green()
+                "No".green()
             } else {
-                "yes (!!! DYLD_INSERT_LIBRARIES enabled globally !!!)".red()
+                "Yes (!!! DYLD_INSERT_LIBRARIES enabled globally !!!)".red()
             }
             .bold()
         );
@@ -286,39 +308,10 @@ pub fn status() -> anyhow::Result<()> {
 }
 
 pub fn hash(path: &Path) -> anyhow::Result<()> {
-    for h in codesign::cdhashes(path)? {
+    for h in cdhashes(path).context("while computing code directory hashes")? {
         println!("{h}");
     }
     Ok(())
-}
-
-/// Classify a path and build its cdhash clauses.
-fn describe(path: &Path) -> anyhow::Result<config::Entry> {
-    if !path.exists() {
-        anyhow::bail!("no such path: {}", path.display());
-    }
-    let resolved = std::fs::canonicalize(path)?;
-    let is_bundle = resolved.is_dir();
-    let clauses = codesign::cdhash_clauses(&resolved)?;
-    let name = bundle_id(&resolved)
-        .or_else(|| {
-            resolved
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-        })
-        .unwrap_or_else(|| resolved.display().to_string());
-    Ok(config::Entry {
-        name,
-        clauses,
-        kind: if is_bundle {
-            EntryKind::Bundle
-        } else {
-            EntryKind::File
-        },
-        path: Some(path.display().to_string()),
-        resolved: Some(resolved.display().to_string()),
-        added: Some(Utc::now()),
-    })
 }
 
 /// The CFBundleIdentifier of a bundle, if it has one.
@@ -343,8 +336,4 @@ fn daemon_loaded() -> bool {
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
-}
-
-fn yes_no(b: bool) -> ColoredString {
-    if b { "Yes".green() } else { "No".red() }.bold()
 }

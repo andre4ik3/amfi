@@ -1,8 +1,10 @@
 //! Management for the code requirements file amfid reads with the internal build bit flipped.
 
+use crate::codesign::CsRequirement;
 use anyhow::Context;
 use atomicwrites::{AllowOverwrite, AtomicFile};
 use plist::plist;
+use std::borrow::Borrow;
 use std::ffi::CStr;
 use std::fs::OpenOptions;
 use std::os::unix::fs::OpenOptionsExt;
@@ -11,9 +13,9 @@ const PREFS_PATH: &str = "/Library/Preferences/com.apple.security.coderequiremen
 const C_PREFS_PATH: &CStr = c"/Library/Preferences/com.apple.security.coderequirements.plist";
 
 /// Atomically write the preference file with the given requirement.
-pub fn write(requirement: &str) -> anyhow::Result<()> {
+pub fn write(requirement: impl Borrow<CsRequirement>) -> anyhow::Result<()> {
     let dict = plist!({
-        "Entitlements": requirement,
+        "Entitlements": requirement.borrow().to_string(),
         "AllowUnsafeDynamicLinking": false,
     });
 

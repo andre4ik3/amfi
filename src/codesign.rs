@@ -5,7 +5,6 @@
 //! crate; three symbols it does not bind (signing-info extraction and the
 //! requirement-to-string call) are declared below.
 
-use crate::amfid::CS_DEFAULT_REQUIREMENT;
 use anyhow::Context;
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, TCFType};
@@ -16,14 +15,19 @@ use core_foundation::url::CFURL;
 use core_foundation_sys::base::OSStatus;
 use core_foundation_sys::dictionary::CFDictionaryRef;
 use core_foundation_sys::string::CFStringRef;
+use hex::{FromHex, ToHex};
 use objc2::encode::{Encoding, RefEncode};
 use security_framework::os::macos::code_signing::{Flags, SecRequirement, SecStaticCode};
+use security_framework_sys::base::errSecSuccess;
 use security_framework_sys::code_signing::{
     SecRequirementRef, SecStaticCodeCheckValidity, SecStaticCodeRef,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::fmt::Formatter;
 use std::path::Path;
 use std::str::FromStr;
+use std::{fmt, ptr};
 
 /// The opaque `struct __SecRequirement` that `-restrictedRequirement` returns,
 /// modeled only so objc2 can verify the message's return encoding
@@ -52,88 +56,105 @@ unsafe extern "C" {
     ) -> OSStatus;
 }
 
+/// Represents a [code directory hash][1], in the short (truncated) format
+///
+/// [1]: https://developer.apple.com/documentation/technotes/tn3126-inside-code-signing-hashes#Code-directory
+#[derive(Clone, PartialOrd, Ord, PartialEq, Eq)]
+pub struct CdHash([u8; 20]);
+
+impl fmt::Display for CdHash {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0.encode_hex::<String>())?;
+        Ok(())
+    }
+}
+
+impl FromStr for CdHash {
+    type Err = hex::FromHexError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(Self(<[u8; 20]>::from_hex(s)?))
+    }
+}
+
 /// The cdhashes of a signed path (a Mach-O file, or a bundle's main executable),
 /// as lowercase 40-hex strings. Rejects unsigned or tampered code.
-pub fn cdhashes(path: &Path) -> anyhow::Result<Vec<String>> {
+pub fn cdhashes(path: &Path) -> anyhow::Result<BTreeSet<CdHash>> {
     let url = CFURL::from_path(path, path.is_dir())
         .ok_or_else(|| anyhow::anyhow!("cannot form a URL for {}", path.display()))?;
     let code = SecStaticCode::from_path(&url, Flags::NONE).context("not signed code")?;
 
     // A null requirement just proves the signature is valid and untampered.
-    let st =
-        unsafe { SecStaticCodeCheckValidity(code.as_concrete_TypeRef(), 0, std::ptr::null_mut()) };
-    anyhow::ensure!(
-        st == 0,
-        "{}: signature invalid or unsigned ({st})",
-        path.display()
-    );
+    let st = unsafe { SecStaticCodeCheckValidity(code.as_concrete_TypeRef(), 0, ptr::null_mut()) };
+    anyhow::ensure!(st == 0, "signature invalid or unsigned ({st})",);
 
-    let mut info_ref: CFDictionaryRef = std::ptr::null();
+    let mut info: CFDictionaryRef = ptr::null();
     let st = unsafe {
-        SecCodeCopySigningInformation(
-            code.as_concrete_TypeRef(),
-            SIGNING_INFORMATION,
-            &mut info_ref,
-        )
+        SecCodeCopySigningInformation(code.as_concrete_TypeRef(), SIGNING_INFORMATION, &mut info)
     };
     anyhow::ensure!(
-        st == 0 && !info_ref.is_null(),
-        "{}: cannot read signing information ({st})",
-        path.display()
+        st == 0 && !info.is_null(),
+        "failed to read signing information ({st})",
     );
-    let info: CFDictionary<CFType, CFType> =
-        unsafe { CFDictionary::wrap_under_create_rule(info_ref) };
+    let info: CFDictionary<CFType, CFType> = unsafe { CFDictionary::wrap_under_create_rule(info) };
 
     let key = unsafe { CFString::wrap_under_get_rule(kSecCodeInfoCdHashes) }.as_CFType();
-    let mut out = Vec::new();
+    let mut out = BTreeSet::new();
     if let Some(hashes) = info.find(&key).and_then(|v| v.downcast::<CFArray>()) {
         for item in hashes.get_all_values() {
             let data = unsafe { CFData::wrap_under_get_rule(item as CFDataRef) };
-            let bytes = data.bytes();
-            if bytes.len() != 20 {
+            let Ok(bytes) = data.bytes().try_into() else {
                 continue;
-            }
-            let mut hex = String::with_capacity(40);
-            for b in bytes {
-                hex.push_str(&format!("{b:02x}"));
-            }
-            out.push(hex);
+            };
+            out.insert(CdHash(bytes));
         }
     }
-    anyhow::ensure!(!out.is_empty(), "{}: code has no cdhash", path.display());
-    out.sort();
-    out.dedup();
+    anyhow::ensure!(!out.is_empty(), "code has no cdhash");
     Ok(out)
 }
 
-/// Build `(<stock>) or (clause) or (clause) …` from code-requirement clauses,
-/// validating each clause compiles on its own (which also blocks injection) so
-/// one bad clause from a drop-in file is skipped rather than breaking the whole
-/// policy. The combined requirement is proven to compile before it is returned.
-pub fn compile_requirement(
-    clauses: impl IntoIterator<Item = impl AsRef<str>>,
-) -> anyhow::Result<String> {
-    let mut text = format!("({})", CS_DEFAULT_REQUIREMENT.as_str());
-    for clause in clauses {
-        text.push_str(" or (");
-        text.push_str(clause.as_ref());
-        text.push(')');
+/// Represents a [code signing requirement][1].
+///
+/// [1]: https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/RequirementLang/RequirementLang.html
+#[derive(Clone, PartialOrd, Ord, PartialEq, Eq, Deserialize, Serialize)]
+pub struct CsRequirement(String);
+
+impl CsRequirement {
+    /// Hashes the requirement for display/ID purposes
+    pub fn hash(&self) -> String {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in self.0.bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        format!("requirement-{h:016x}")
     }
-    compiles(&text)?;
-    Ok(text)
 }
 
-/// Check that a requirement string compiles (the same parse amfid does).
-pub fn compiles(requirement: &str) -> anyhow::Result<()> {
-    SecRequirement::from_str(requirement)
-        .map(|_| ())
-        .context("requirement clause does not compile")
+impl FromStr for CsRequirement {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let req = SecRequirement::from_str(s)?;
+        let mut result: CFStringRef = ptr::null();
+        let status = unsafe { SecRequirementCopyString(req.as_concrete_TypeRef(), 0, &mut result) };
+        anyhow::ensure!(
+            status == errSecSuccess,
+            "failed to serialize code requirement"
+        );
+        let result = unsafe { CFString::wrap_under_create_rule(result) };
+        Ok(Self(result.to_string()))
+    }
 }
 
-/// The cdhash clauses for a signed path (bundle main executable or Mach-O file).
-pub fn cdhash_clauses(path: &Path) -> anyhow::Result<BTreeSet<String>> {
-    Ok(cdhashes(path)?
-        .iter()
-        .map(|h| format!("cdhash H\"{h}\""))
-        .collect())
+impl fmt::Display for CsRequirement {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl From<CdHash> for CsRequirement {
+    fn from(value: CdHash) -> Self {
+        Self(format!("cdhash H\"{}\"", value))
+    }
 }
