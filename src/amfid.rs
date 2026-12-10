@@ -1,26 +1,30 @@
-//! The privileged core: resolve AMFIRequirementsManager's layout in our own
-//! process, then attach to amfid and read/write the one gate byte that makes it
-//! honour the code-requirements preference. Proven read-only by the spike; the
-//! only write is a single BOOL into a malloc'd heap object (no code patching,
-//! so `vm.cs_system_enforcement` is irrelevant).
+//! Everything amfid and AppleMobileFileIntegrity.framework, particularly hooking into internals,
+//! lives here.
 
 use crate::sys::*;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{msg_send, sel};
-use std::ffi::CStr;
+use std::ffi::{CStr, c_int, c_void};
 use std::process::Command;
 
 use crate::sys::read_u64;
+use core_foundation::base::TCFType;
+use core_foundation::string::CFString;
+use core_foundation_sys::string::CFStringRef;
 use libc::{RTLD_NOW, dlopen};
 use mach2::kern_return::KERN_SUCCESS;
 use mach2::mach_port::mach_port_deallocate;
 use mach2::port::mach_port_t;
 use mach2::traps::{mach_task_self, task_for_pid};
 use mach2::vm::mach_vm_write;
+use security_framework_sys::code_signing::SecRequirementRef;
 use std::sync::LazyLock;
 use sysctl::Sysctl;
 
-pub static REQUIREMENTS_MANAGER: LazyLock<&AnyClass> = LazyLock::new(|| {
+/// Mask that extracts the Class pointer from a non-pointer isa on arm64.
+const ISA_CLASS_MASK: u64 = 0x0000_000F_FFFF_FFF8;
+
+static REQUIREMENTS_MANAGER: LazyLock<&AnyClass> = LazyLock::new(|| {
     let ret;
     unsafe {
         ret = dlopen(c"/System/Library/PrivateFrameworks/AppleMobileFileIntegrity.framework/AppleMobileFileIntegrity".as_ptr(), RTLD_NOW);
@@ -30,6 +34,21 @@ pub static REQUIREMENTS_MANAGER: LazyLock<&AnyClass> = LazyLock::new(|| {
         "failed to dlopen AppleMobileFileIntegrity.framework"
     );
     AnyClass::get(c"AMFIRequirementsManager").expect("AMFIRequirementsManager not found")
+});
+
+pub static CS_DEFAULT_REQUIREMENT: LazyLock<String> = LazyLock::new(|| unsafe {
+    let mgr: *mut AnyObject = msg_send![*REQUIREMENTS_MANAGER, sharedManager];
+    assert!(!mgr.is_null(), "sharedManager returned nil");
+    let req: *mut crate::codesign::SecRequirementStruct = msg_send![mgr, restrictedRequirement];
+    let req = req as SecRequirementRef;
+    assert!(!req.is_null(), "no stock restricted requirement");
+    let mut s: CFStringRef = std::ptr::null();
+    let st = crate::codesign::SecRequirementCopyString(req, 0, &mut s);
+    assert!(
+        st == 0 && !s.is_null(),
+        "cannot read stock requirement ({st})"
+    );
+    CFString::wrap_under_create_rule(s).to_string()
 });
 
 fn ivar_offset(name: &CStr) -> u64 {
@@ -48,7 +67,7 @@ static OFFSET_ALLOW_UNSAFE_DYNAMIC_LINKING: LazyLock<u64> =
 static OFFSET_IS_RUNNING_INTERNAL_BUILD: LazyLock<u64> =
     LazyLock::new(|| ivar_offset(c"_isRunningInternalBuild"));
 
-pub static SHARED_MANAGER_SLOT: LazyLock<u64> = LazyLock::new(|| {
+static SHARED_MANAGER_SLOT: LazyLock<u64> = LazyLock::new(|| {
     let local: *mut AnyObject = unsafe { msg_send![*REQUIREMENTS_MANAGER, sharedManager] };
     assert!(
         !local.is_null(),
@@ -91,7 +110,7 @@ pub static SHARED_MANAGER_SLOT: LazyLock<u64> = LazyLock::new(|| {
     panic!("could not find singleton slot in +[AMFIRequirementsManager sharedManager]")
 });
 
-pub static PAC_MASK: LazyLock<u64> = LazyLock::new(|| {
+static PAC_MASK: LazyLock<u64> = LazyLock::new(|| {
     let bits = *sysctl::Ctl::new("machdep.virtual_address_size")
         .unwrap()
         .value()
@@ -99,16 +118,6 @@ pub static PAC_MASK: LazyLock<u64> = LazyLock::new(|| {
         .as_int()
         .unwrap();
     (1u64 << bits) - 1
-});
-
-pub static CS_ENFORCEMENT_ENABLED: LazyLock<bool> = LazyLock::new(|| {
-    *sysctl::Ctl::new("vm.cs_system_enforcement")
-        .unwrap()
-        .value()
-        .unwrap()
-        .as_int()
-        .unwrap()
-        == 1
 });
 
 /// An attached, validated handle to the live amfid.
@@ -229,11 +238,11 @@ fn poke_amfid() {
 }
 
 fn ensure_amfid() -> anyhow::Result<libc::pid_t> {
-    if let Some(pid) = find_amfid() {
+    if let Some(pid) = find() {
         return Ok(pid);
     }
     poke_amfid();
-    if let Some(pid) = find_amfid() {
+    if let Some(pid) = find() {
         return Ok(pid);
     }
     // Last resort: ask launchd to start it, then wait for it to appear.
@@ -241,7 +250,7 @@ fn ensure_amfid() -> anyhow::Result<libc::pid_t> {
         .args(["kickstart", "system/com.apple.MobileFileIntegrity"])
         .status();
     for _ in 0..50 {
-        if let Some(pid) = find_amfid() {
+        if let Some(pid) = find() {
             return Ok(pid);
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -254,7 +263,7 @@ fn ensure_amfid() -> anyhow::Result<libc::pid_t> {
 /// inactive while the job runs), so `utimes` alone cannot reload it — only a
 /// relaunch does. Returns once a new amfid is up.
 pub fn restart() -> anyhow::Result<()> {
-    let old = find_amfid();
+    let old = find();
     let status = Command::new("/bin/launchctl")
         .args(["kickstart", "-k", "system/com.apple.MobileFileIntegrity"])
         .status();
@@ -263,7 +272,7 @@ pub fn restart() -> anyhow::Result<()> {
         "cannot restart amfid via launchctl"
     );
     for _ in 0..100 {
-        match find_amfid() {
+        match find() {
             Some(pid) if Some(pid) != old => return Ok(()),
             _ => std::thread::sleep(std::time::Duration::from_millis(100)),
         }
@@ -271,9 +280,38 @@ pub fn restart() -> anyhow::Result<()> {
     // A fresh pid never appeared; amfid may simply be slow to be re-spawned
     // on demand. Nudge it and accept whatever is running.
     poke_amfid();
-    anyhow::ensure!(
-        find_amfid().is_some(),
-        "amfid did not come back after restart"
-    );
+    anyhow::ensure!(find().is_some(), "amfid did not come back after restart");
     Ok(())
+}
+
+/// Find the pid of the running `amfid`, if any.
+pub fn find() -> Option<libc::pid_t> {
+    const AMFID: &[u8] = b"/usr/libexec/amfid";
+    const PROC_ALL_PIDS: u32 = 1; // not exposed by libc
+    let path_max = libc::PROC_PIDPATHINFO_MAXSIZE as usize;
+    let mut pids = vec![0i32; 8192];
+    let n = unsafe {
+        libc::proc_listpids(
+            PROC_ALL_PIDS,
+            0,
+            pids.as_mut_ptr() as *mut c_void,
+            (pids.len() * size_of::<libc::pid_t>()) as c_int,
+        )
+    };
+    if n <= 0 {
+        return None;
+    }
+    let count = (n as usize) / size_of::<libc::pid_t>();
+    let mut path = vec![0u8; path_max];
+    for &pid in &pids[..count.min(pids.len())] {
+        if pid <= 0 {
+            continue;
+        }
+        let len =
+            unsafe { libc::proc_pidpath(pid, path.as_mut_ptr() as *mut c_void, path_max as u32) };
+        if len > 0 && &path[..len as usize] == AMFID {
+            return Some(pid);
+        }
+    }
+    None
 }

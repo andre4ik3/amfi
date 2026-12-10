@@ -1,6 +1,5 @@
 mod amfid;
 mod apply;
-mod cf;
 mod cli;
 mod codesign;
 mod config;
@@ -8,67 +7,21 @@ mod daemon;
 mod prefs;
 mod sys;
 
-use crate::codesign::CS_DEFAULT_REQUIREMENT;
 use clap::Parser;
 use cli::{Cli, Cmd};
 
-fn main() {
+fn main() -> anyhow::Result<()> {
     // Default to info so the daemon's progress lands in its log without
     // RUST_LOG set; the env var still overrides.
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
-    let result = match Cli::parse().cmd {
+    match Cli::parse().cmd {
         Cmd::Allow(a) => cli::allow(&a),
         Cmd::Remove { key } => cli::remove(&key),
         Cmd::List => cli::list(),
         Cmd::Status => cli::status(),
         Cmd::Daemon => daemon::run(),
-        Cmd::Probe => probe(),
-        Cmd::Hash { path } => hashes(&path),
-        Cmd::Requirement => requirement(),
-        // The poke: amfi runs itself with this so the kernel validates its
-        // ad-hoc signature, which starts amfid and builds its singleton.
+        Cmd::Hash { path } => cli::hash(&path),
         Cmd::Nop => Ok(()),
-    };
-
-    if let Err(e) = result {
-        eprintln!("error: {e}");
-        std::process::exit(1);
     }
-}
-
-/// Read-only diagnostic: resolve the layout, attach amfid, report its state.
-fn probe() -> anyhow::Result<()> {
-    let amfid = amfid::Amfid::attach()?;
-    println!("amfid pid                     {}", amfid.pid());
-    println!(
-        "_isRunningInternalBuild       {}",
-        amfid.is_running_internal_build()?
-    );
-    println!(
-        "_allowUnsafeDynamicLinking    {}",
-        amfid.allow_unsafe_dynamic_linking()?
-    );
-    println!(
-        "_restrictedRequirement        {:#x}",
-        amfid.restricted_requirement()?
-    );
-    Ok(())
-}
-
-/// Diagnostic: print the cdhashes of a path.
-fn hashes(path: &std::path::Path) -> anyhow::Result<()> {
-    for h in codesign::cdhashes(path)? {
-        println!("{h}");
-    }
-    Ok(())
-}
-
-/// Diagnostic: print the stock requirement and the compiled requirement for it.
-fn requirement() -> anyhow::Result<()> {
-    println!("stock:    {}", *CS_DEFAULT_REQUIREMENT);
-    let clauses = codesign::cdhash_clauses(&std::env::current_exe()?)?;
-    let compiled = codesign::compile_requirement(&clauses)?;
-    println!("compiled: {compiled}");
-    Ok(())
 }

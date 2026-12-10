@@ -1,9 +1,9 @@
-use crate::amfid::CS_ENFORCEMENT_ENABLED;
 use crate::apply::apply;
-use crate::cf::{self, Val};
+use crate::config::{Configuration, EntryKind};
 use crate::{codesign, config, sys};
 use chrono::Utc;
 use clap::{ArgGroup, Args, Parser, Subcommand};
+use colored::{ColoredString, Colorize};
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
@@ -42,10 +42,6 @@ pub enum Cmd {
         /// A bundle or Mach-O file
         path: PathBuf,
     },
-    /// Diagnostic: resolve the layout, attach amfid, report its state
-    Probe,
-    /// Diagnostic: print the stock and compiled requirement
-    Requirement,
 }
 
 /// One of `<path>`, `--hash`, `--requirement`, or `--team` picks the entry kind.
@@ -86,29 +82,27 @@ pub fn allow(a: &AllowArgs) -> anyhow::Result<()> {
     for clause in &entry.clauses {
         codesign::compiles(&format!("({clause})"))?; // reject a bad clause before writing
     }
-    config::upsert(entry.clone())?;
-    match apply() {
-        Ok(a) => {
-            let n = entry.clauses.len();
-            println!(
-                "allowed {} ({} clause{}); amfid adopted the policy (pid {})",
-                entry.name,
-                n,
-                if n == 1 { "" } else { "s" },
-                a.amfid_pid
-            );
-            Ok(())
-        }
-        Err(e) => {
-            // Roll back so a failed apply leaves no phantom entry.
-            let _ = config::remove(&entry.name);
-            Err(e)
-        }
-    }
+    let config = Configuration::load();
+    let mut exceptions = config.own();
+    exceptions.entries.retain(|e| {
+        e.name != entry.name && !(entry.resolved.is_some() && e.resolved == entry.resolved)
+    });
+    exceptions.entries.push(entry.clone());
+    exceptions.entries.sort_by(|a, b| a.name.cmp(&b.name));
+    config::save_own(&exceptions)?;
+    apply(config)?;
+    let n = entry.clauses.len();
+    println!(
+        "✓ Allowed {} ({} clause{})",
+        entry.name.purple().bold(),
+        n,
+        if n == 1 { "" } else { "s" },
+    );
+    Ok(())
 }
 
 fn build_entry(a: &AllowArgs) -> anyhow::Result<config::Entry> {
-    let now = Some(Utc::now().timestamp() as f64);
+    let now = Some(Utc::now());
     // clap's required `mode` group guarantees exactly one of these is set.
     if let Some(hash) = &a.hash {
         let hash = hash.to_lowercase();
@@ -116,9 +110,9 @@ fn build_entry(a: &AllowArgs) -> anyhow::Result<config::Entry> {
             anyhow::bail!("a cdhash is exactly 40 hex characters");
         }
         Ok(config::Entry {
-            clauses: vec![format!("cdhash H\"{hash}\"")],
+            clauses: [format!("cdhash H\"{hash}\"")].into_iter().collect(),
             name: hash,
-            kind: "hash".into(),
+            kind: EntryKind::Hash,
             path: None,
             resolved: None,
             added: now,
@@ -132,9 +126,9 @@ fn build_entry(a: &AllowArgs) -> anyhow::Result<config::Entry> {
             )
         });
         Ok(config::Entry {
-            clauses: vec![clause.clone()],
+            clauses: [clause.clone()].into_iter().collect(),
             name,
-            kind: "requirement".into(),
+            kind: EntryKind::Requirement,
             path: None,
             resolved: None,
             added: now,
@@ -148,9 +142,9 @@ fn build_entry(a: &AllowArgs) -> anyhow::Result<config::Entry> {
             "identifier \"{identifier}\" and anchor apple generic and certificate leaf[subject.OU] = \"{team}\""
         );
         Ok(config::Entry {
-            clauses: vec![clause],
+            clauses: [clause].into_iter().collect(),
             name: identifier.to_string(),
-            kind: "team".into(),
+            kind: EntryKind::Team,
             path: None,
             resolved: None,
             added: now,
@@ -165,11 +159,27 @@ fn build_entry(a: &AllowArgs) -> anyhow::Result<config::Entry> {
 /// `amfi remove <name | path | cdhash>`
 pub fn remove(key: &str) -> anyhow::Result<()> {
     require_root("remove")?;
-    match config::remove(key)? {
+    let config = Configuration::load();
+    let mut exceptions = config.own();
+    let found = exceptions
+        .entries
+        .iter()
+        .find(|e| {
+            e.name == key
+                || e.resolved.as_deref() == Some(key)
+                || e.path.as_deref() == Some(key)
+                || e.clauses.iter().any(|c| c == key || c.contains(key))
+        })
+        .map(|e| e.name.clone());
+    if let Some(ref name) = found {
+        exceptions.entries.retain(|e| &e.name != name);
+        config::save_own(&exceptions)?;
+    }
+    match found {
         None => anyhow::bail!("no amfi entry matches {key:?}"),
         Some(name) => {
-            apply()?;
-            println!("removed {name}; amfid policy updated");
+            apply(config)?;
+            println!("✓ Removed {}", name.purple().bold());
             Ok(())
         }
     }
@@ -177,24 +187,38 @@ pub fn remove(key: &str) -> anyhow::Result<()> {
 
 /// `amfi list`
 pub fn list() -> anyhow::Result<()> {
-    let own = config::load_own();
-    let third = config::third_party();
-    if own.is_empty() && third.is_empty() {
-        println!("(no entries)");
-        return Ok(());
-    }
-    for e in own {
-        let when = e.added.map(cf::format_date).unwrap_or_else(|| "-".into());
-        let src = e.path.as_deref().unwrap_or("-");
-        println!("{}  [{}]  added {}  {}", e.name, e.kind, when, src);
-        for c in &e.clauses {
-            println!("    {c}");
+    let config = Configuration::load();
+    let entries = config.entries();
+    let mut entries: Vec<_> = entries.iter().collect();
+    entries.sort_by_key(|(key, _)| *key);
+    for (entity, exceptions) in entries {
+        println!("{}", entity.blue().bold());
+        if exceptions.requirements.is_empty() {
+            println!("  {}", "(no entries)".dimmed());
+            continue;
         }
-    }
-    for (file, clauses) in third {
-        println!("{file}  [drop-in]");
-        for c in &clauses {
-            println!("    {c}");
+        for requirement in &exceptions.requirements {
+            println!("  {}", requirement.green().bold());
+            if entity == config::OWN_KEY {
+                for entry in exceptions
+                    .entries
+                    .iter()
+                    .filter(|e| e.clauses.contains(requirement))
+                {
+                    let when = entry
+                        .added
+                        .map(|ts| ts.format("%Y-%m-%d %H:%M:%SZ").to_string())
+                        .unwrap_or_else(|| "-".into());
+                    let src = entry.path.as_deref().unwrap_or("-");
+                    println!(
+                        "    {}  [{:?}]  added {}  {}",
+                        entry.name.purple().bold(),
+                        entry.kind,
+                        when,
+                        src
+                    );
+                }
+            }
         }
     }
     Ok(())
@@ -202,40 +226,71 @@ pub fn list() -> anyhow::Result<()> {
 
 /// `amfi status`
 pub fn status() -> anyhow::Result<()> {
+    let config = Configuration::load();
+    let entries = config.entries();
+
     println!(
-        "code-signing enforcement      {}",
-        yesno(*CS_ENFORCEMENT_ENABLED)
+        "{:<34} {}",
+        "Daemon",
+        if daemon_loaded() {
+            "Loaded".green()
+        } else {
+            "Not loaded".red()
+        }
+        .bold()
     );
 
-    let daemon = if daemon_loaded() {
-        "running"
-    } else {
-        "not installed"
-    };
-    println!("daemon                        {daemon}");
-
-    let own = config::load_own().len();
-    let third = config::third_party().len();
-    let clauses = config::all_clauses().len();
     println!(
-        "allowlist                     {own} amfi entries, {third} drop-in files, {clauses} clauses"
+        "{:<34} {} entities, {} clauses",
+        "Configuration",
+        entries.len(),
+        entries
+            .iter()
+            .map(|e| e.1.requirements.len())
+            .sum::<usize>()
     );
 
     if sys::is_root() {
         let amfid = crate::amfid::Amfid::attach()?;
-        let gate = amfid.is_running_internal_build()? == 1;
-        let unsafe_off = amfid.allow_unsafe_dynamic_linking()? == 0;
-        let has_policy = amfid.restricted_requirement()? != 0;
-        let live = gate && unsafe_off && has_policy;
-        println!("amfid pid                     {}", amfid.pid());
-        println!("amfid honouring policy        {}", yesno(gate));
+        println!();
+        println!("{:<34} {}", "amfid: PID", amfid.pid());
         println!(
-            "unsafe dynamic linking        {}",
-            if unsafe_off { "off" } else { "ON (unsafe!)" }
+            "{:<34} {}",
+            "amfid: _isRunningInternalBuild",
+            yes_no(amfid.is_running_internal_build()? == 1)
         );
-        println!("\npolicy live                   {}", yesno(live));
+        println!(
+            "{:<34} {}",
+            "amfid: _allowUnsafeDynamicLinking",
+            if amfid.allow_unsafe_dynamic_linking()? == 0 {
+                "no".green()
+            } else {
+                "yes (!!! DYLD_INSERT_LIBRARIES enabled globally !!!)".red()
+            }
+            .bold()
+        );
+        println!(
+            "{:<34} {}",
+            "amfid: _restrictedRequirement",
+            if amfid.restricted_requirement()? != 0 {
+                "Set".green()
+            } else {
+                "Not set".red()
+            }
+            .bold()
+        );
     } else {
-        println!("\n(run as root to read amfid's live state)");
+        println!(
+            "\n{}",
+            "(rerun as root to read amfid's live state)".dimmed()
+        );
+    }
+    Ok(())
+}
+
+pub fn hash(path: &Path) -> anyhow::Result<()> {
+    for h in codesign::cdhashes(path)? {
+        println!("{h}");
     }
     Ok(())
 }
@@ -258,10 +313,14 @@ fn describe(path: &Path) -> anyhow::Result<config::Entry> {
     Ok(config::Entry {
         name,
         clauses,
-        kind: if is_bundle { "bundle" } else { "file" }.into(),
+        kind: if is_bundle {
+            EntryKind::Bundle
+        } else {
+            EntryKind::File
+        },
         path: Some(path.display().to_string()),
         resolved: Some(resolved.display().to_string()),
-        added: Some(Utc::now().timestamp() as f64),
+        added: Some(Utc::now()),
     })
 }
 
@@ -269,9 +328,8 @@ fn describe(path: &Path) -> anyhow::Result<config::Entry> {
 fn bundle_id(bundle: &Path) -> Option<String> {
     for rel in ["Contents/Info.plist", "Info.plist"] {
         let info: PathBuf = bundle.join(rel);
-        if let Ok(bytes) = std::fs::read(&info)
-            && let Some(Val::Dict(d)) = cf::plist_from_bytes(&bytes)
-            && let Some(id) = d.get("CFBundleIdentifier").and_then(Val::as_str)
+        if let Ok(dict) = plist::from_file::<&PathBuf, plist::Dictionary>(&info)
+            && let Some(plist::Value::String(id)) = dict.get("CFBundleIdentifier")
         {
             return Some(id.to_string());
         }
@@ -279,12 +337,10 @@ fn bundle_id(bundle: &Path) -> Option<String> {
     None
 }
 
-const DAEMON_LABEL: &str = "dev.andre4ik3.amfi";
-
 /// Whether the policy daemon is loaded in launchd.
 fn daemon_loaded() -> bool {
     std::process::Command::new("/bin/launchctl")
-        .args(["print", &format!("system/{DAEMON_LABEL}")])
+        .args(["print", "system/dev.andre4ik3.amfi"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
@@ -292,6 +348,6 @@ fn daemon_loaded() -> bool {
         .unwrap_or(false)
 }
 
-fn yesno(b: bool) -> &'static str {
-    if b { "yes" } else { "no" }
+fn yes_no(b: bool) -> ColoredString {
+    if b { "Yes".green() } else { "No".red() }.bold()
 }

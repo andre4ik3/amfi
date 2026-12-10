@@ -4,14 +4,17 @@
 //! exit, so each new instance starts with the gate at zero; re-poking it on
 //! NOTE_EXIT effectively pins a poked amfid.
 
+use crate::amfid::find;
 use crate::config;
 use crate::sys::*;
 use crate::{apply, codesign};
 use libc::{
-    EV_ADD, EV_CLEAR, EV_ENABLE, EVFILT_PROC, EVFILT_VNODE, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXIT,
+    EVFILT_PROC, EVFILT_VNODE,
+    EV_ADD, EV_CLEAR, EV_ENABLE, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXIT,
     NOTE_EXTEND, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY, kevent, kqueue,
 };
 use std::ffi::CStr;
+use crate::config::Configuration;
 
 pub fn run() -> anyhow::Result<()> {
     anyhow::ensure!(is_root(), "the daemon must run as root");
@@ -31,7 +34,7 @@ pub fn run() -> anyhow::Result<()> {
 
     let mut cfg_fd = open_evtonly(config::C_DIR)?;
     watch_vnode(kq, cfg_fd)?;
-    if let Some(pid) = find_amfid() {
+    if let Some(pid) = find() {
         watch_proc(kq, pid)?;
     }
 
@@ -61,7 +64,7 @@ pub fn run() -> anyhow::Result<()> {
                 // amfid is fresh; adopt without restarting it (a restart here
                 // would loop against this very handler).
                 reconcile(false, &mut last_req, &mut last_pid);
-                if let Some(pid) = find_amfid() {
+                if let Some(pid) = find() {
                     let _ = watch_proc(kq, pid); // re-arm on the new amfid
                 }
             }
@@ -88,18 +91,19 @@ pub fn run() -> anyhow::Result<()> {
 /// same amfid). `restart` lets a stuck, stably-running amfid be restarted; it is
 /// false on the amfid-exit path, where amfid is already fresh.
 fn reconcile(restart: bool, last_req: &mut Option<String>, last_pid: &mut i32) {
-    let clauses = config::all_clauses();
+    let config = Configuration::load();
+    let clauses = config.requirements();
     let req = match codesign::compile_requirement(&clauses) {
         Ok(r) => r,
         Err(e) => return log::error!("cannot compile requirement: {e}"),
     };
-    if last_req.as_ref() == Some(&req) && find_amfid() == Some(*last_pid) {
+    if last_req.as_ref() == Some(&req) && find() == Some(*last_pid) {
         return; // amfid already holds the current policy
     }
     let result = if restart {
-        apply::apply()
+        apply::apply(config)
     } else {
-        apply::reassert()
+        apply::reassert(config)
     };
     match result {
         Ok(a) => {

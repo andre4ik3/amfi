@@ -8,8 +8,9 @@
 //! restarts amfid so a fresh instance reads the new policy.
 
 use crate::amfid::{self, Amfid};
-use crate::{codesign, config, prefs};
+use crate::{codesign, prefs};
 use std::time::{Duration, Instant};
+use crate::config::Configuration;
 
 pub struct Applied {
     pub amfid_pid: i32,
@@ -18,18 +19,18 @@ pub struct Applied {
 
 /// Reconcile, restarting amfid if a stably running instance will not adopt.
 /// Used by the CLI and the daemon's config path.
-pub fn apply() -> anyhow::Result<Applied> {
-    reconcile(true)
+pub fn apply(config: Configuration) -> anyhow::Result<Applied> {
+    reconcile(config, true)
 }
 
 /// Reconcile without restarting amfid — for the daemon's amfid-exit handler,
 /// where amfid is already fresh and a restart would loop.
-pub fn reassert() -> anyhow::Result<Applied> {
-    reconcile(false)
+pub fn reassert(config: Configuration) -> anyhow::Result<Applied> {
+    reconcile(config, false)
 }
 
-fn reconcile(may_restart: bool) -> anyhow::Result<Applied> {
-    let clauses = config::all_clauses();
+fn reconcile(config: Configuration, may_restart: bool) -> anyhow::Result<Applied> {
+    let clauses = config.requirements();
     let requirement = codesign::compile_requirement(&clauses)?;
     prefs::write(&requirement)?;
 

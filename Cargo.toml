@@ -7,8 +7,9 @@ license = "Unlicense"
 [dependencies]
 anyhow = "1.0.105"
 atomicwrites = "0.4.4"
-chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4.6.10", features = ["derive"] }
+colored = "3.1.1"
 core-foundation = "0.10.1"
 core-foundation-sys = "0.8.7"
 env_logger = "0.11.13"
@@ -16,8 +17,10 @@ libc = "0.2.191"
 log = "0.4.35"
 mach2 = "0.8.1"
 objc2 = "0.6.5"
+plist = "1.10.5"
 security-framework = "3.7.0"
 security-framework-sys = "2.17.0"
+serde = { version = "1.0.230", features = ["derive"] }
 sysctl = "0.7.1"
 
 [profile.release]

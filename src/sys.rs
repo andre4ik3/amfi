@@ -6,15 +6,10 @@
 
 #![allow(clippy::upper_case_acronyms)]
 
-use std::ffi::{CStr, c_int, c_void};
-use std::mem;
+use std::ffi::CStr;
 
-use libc::pid_t;
 use mach2::kern_return::{KERN_SUCCESS, kern_return_t};
 use mach2::port::mach_port_t;
-
-/// Mask that extracts the Class pointer from a non-pointer isa on arm64.
-pub const ISA_CLASS_MASK: u64 = 0x0000_000F_FFFF_FFF8;
 
 pub fn is_root() -> bool {
     unsafe { libc::geteuid() == 0 }
@@ -51,36 +46,4 @@ pub unsafe fn read_u64(task: mach_port_t, addr: u64) -> Option<u64> {
 pub unsafe fn read_u8(task: mach_port_t, addr: u64) -> Option<u8> {
     let mut v: u8 = 0;
     unsafe { vm_read(task, addr, &mut v, 1).then_some(v) }
-}
-
-/// Find the pid of the running `amfid`, if any.
-pub fn find_amfid() -> Option<pid_t> {
-    const AMFID: &[u8] = b"/usr/libexec/amfid";
-    const PROC_ALL_PIDS: u32 = 1; // not exposed by libc
-    let path_max = libc::PROC_PIDPATHINFO_MAXSIZE as usize;
-    let mut pids = vec![0i32; 8192];
-    let n = unsafe {
-        libc::proc_listpids(
-            PROC_ALL_PIDS,
-            0,
-            pids.as_mut_ptr() as *mut c_void,
-            (pids.len() * mem::size_of::<pid_t>()) as c_int,
-        )
-    };
-    if n <= 0 {
-        return None;
-    }
-    let count = (n as usize) / mem::size_of::<pid_t>();
-    let mut path = vec![0u8; path_max];
-    for &pid in &pids[..count.min(pids.len())] {
-        if pid <= 0 {
-            continue;
-        }
-        let len =
-            unsafe { libc::proc_pidpath(pid, path.as_mut_ptr() as *mut c_void, path_max as u32) };
-        if len > 0 && &path[..len as usize] == AMFID {
-            return Some(pid);
-        }
-    }
-    None
 }

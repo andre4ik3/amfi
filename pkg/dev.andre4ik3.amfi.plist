@@ -1,24 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- The policy daemon the package installs; mirror of module.nix's launchd.daemons.amfi. -->
 <plist version="1.0">
 <dict>
-    <key>Label</key>
-    <string>dev.andre4ik3.amfi</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>/usr/local/bin/amfi</string>
-        <string>daemon</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <true/>
-    <key>ProcessType</key>
-    <string>Interactive</string>
-    <key>StandardOutPath</key>
-    <string>/Library/Logs/dev.andre4ik3.amfi.log</string>
-    <key>StandardErrorPath</key>
-    <string>/Library/Logs/dev.andre4ik3.amfi.log</string>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>dev.andre4ik3.amfi</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/amfi</string>
+		<string>daemon</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
 </dict>
 </plist>
