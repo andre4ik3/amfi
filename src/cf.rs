@@ -125,35 +125,6 @@ fn from_cf(cf: &CFType) -> Option<Val> {
     }
 }
 
-/// Read one key of a system-wide (`/Library/Preferences/<app>.plist`) domain.
-pub fn pref_get(app: &str, key: &str) -> Option<Val> {
-    use core_foundation_sys::preferences::{
-        kCFPreferencesAnyHost, kCFPreferencesAnyUser, CFPreferencesCopyValue,
-        CFPreferencesSynchronize,
-    };
-    let a = CFString::new(app);
-    let k = CFString::new(key);
-    unsafe {
-        // Drop this process's cfprefsd cache first, so a write by another
-        // process (the CLI, defaults, nix-darwin) is seen.
-        CFPreferencesSynchronize(
-            a.as_concrete_TypeRef(),
-            kCFPreferencesAnyUser,
-            kCFPreferencesAnyHost,
-        );
-        let cf = CFPreferencesCopyValue(
-            k.as_concrete_TypeRef(),
-            a.as_concrete_TypeRef(),
-            kCFPreferencesAnyUser,
-            kCFPreferencesAnyHost,
-        );
-        if cf.is_null() {
-            return None;
-        }
-        from_cf(&CFType::wrap_under_create_rule(cf))
-    }
-}
-
 /// Serialize a value to an XML plist (for Apple's own preference file, which we
 /// write directly rather than through cfprefsd).
 pub fn plist_to_xml(v: &Val) -> Option<Vec<u8>> {

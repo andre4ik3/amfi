@@ -32,7 +32,7 @@ No separate `codesign` step is needed.
 | --- | --- |
 | `src/main.rs` | Command dispatch and the `probe`, `hashes` and `requirement` diagnostics |
 | `src/cli.rs` | The clap argument surface; `allow`, `remove`, `list`, `status` |
-| `src/config.rs` | The drop-in directory: reading every file's clauses, amfi's own `amfi.plist`, the ownership check, the one-time migration from the old preference domain |
+| `src/config.rs` | The drop-in directory: reading every file's clauses, amfi's own `amfi.plist`, the ownership check |
 | `src/apply.rs` | Reconciling: compile, write the preference file, make `amfid` adopt it, restart `amfid` if needed |
 | `src/amfid.rs` | Finding `amfid`'s `AMFIRequirementsManager` and reading and writing its fields |
 | `src/codesign.rs` | Security framework calls: cdhashes of a path, the stock requirement, compiling requirements |

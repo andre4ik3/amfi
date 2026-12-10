@@ -16,10 +16,6 @@ pub fn run() -> Result<()> {
 
     let layout = Layout::resolve()?;
     config::ensure_dir()?;
-    config::migrate(); // carry old-store entries forward before the first apply
-                       // Remember the requirement and amfid we last applied, to skip no-op events
-                       // (a vnode watch on a cfprefsd-managed file fires spuriously) without
-                       // churning amfid.
     let mut last_req: Option<String> = None;
     let mut last_pid: i32 = -1;
     reconcile(&layout, true, &mut last_req, &mut last_pid);

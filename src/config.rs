@@ -15,8 +15,6 @@ use std::path::Path;
 
 pub const DIR: &str = "/Library/AMFI/Exceptions";
 pub const OWN: &str = "/Library/AMFI/Exceptions/amfi.plist";
-/// Legacy CFPreferences store, migrated once into `amfi.plist`.
-const LEGACY_DOMAIN: &str = "dev.andre4ik3.amfi";
 
 /// An entry amfi's CLI manages (its metadata, for `list`/`remove`).
 #[derive(Clone)]
@@ -56,7 +54,6 @@ pub fn all_clauses() -> Vec<String> {
 
 /// amfi's own managed entries (from `amfi.plist`).
 pub fn load_own() -> Vec<Entry> {
-    migrate();
     let Some(Val::Dict(root)) = read(Path::new(OWN)) else {
         return Vec::new();
     };
@@ -224,59 +221,4 @@ fn secure_file(path: &Path) -> bool {
 
 fn mstr(d: &BTreeMap<String, Val>, key: &str) -> Option<String> {
     d.get(key).and_then(Val::as_str).map(str::to_string)
-}
-
-/// One-time migration of the old CFPreferences `AllowedCDHashes` store into
-/// `amfi.plist`. Idempotent: does nothing once `amfi.plist` exists. Called at
-/// daemon startup (so the first apply keeps the entries) and from the CLI.
-pub fn migrate() {
-    if Path::new(OWN).exists() {
-        return;
-    }
-    let Some(Val::Dict(allowed)) = cf::pref_get(LEGACY_DOMAIN, "AllowedCDHashes") else {
-        return;
-    };
-    if allowed.is_empty() {
-        return;
-    }
-    let meta = match cf::pref_get(LEGACY_DOMAIN, "Metadata") {
-        Some(Val::Dict(m)) => m,
-        _ => BTreeMap::new(),
-    };
-    let entries: Vec<Entry> = allowed
-        .into_iter()
-        .filter_map(|(name, hv)| {
-            let hashes: Vec<String> = hv
-                .as_arr()?
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect();
-            if hashes.is_empty() {
-                return None;
-            }
-            let m = meta.get(&name).and_then(Val::as_dict);
-            Some(Entry {
-                clauses: hashes.iter().map(|h| format!("cdhash H\"{h}\"")).collect(),
-                name,
-                kind: m
-                    .and_then(|m| mstr(m, "Type"))
-                    .unwrap_or_else(|| "hash".into()),
-                path: m.and_then(|m| mstr(m, "Path")),
-                resolved: m.and_then(|m| mstr(m, "Resolved")),
-                added: m.and_then(|m| m.get("Added")).and_then(|v| {
-                    if let Val::Date(x) = v {
-                        Some(*x)
-                    } else {
-                        None
-                    }
-                }),
-            })
-        })
-        .collect();
-    if save_own(&entries).is_ok() {
-        eprintln!(
-            "amfi: migrated {} entries from the legacy preference domain",
-            entries.len()
-        );
-    }
 }
