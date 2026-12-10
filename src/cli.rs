@@ -3,6 +3,7 @@ use crate::apply::apply;
 use crate::cf::{self, Val};
 use crate::err::Result;
 use crate::{bail, codesign, config, prefs, sys};
+use chrono::Utc;
 use clap::{ArgGroup, Args, Parser, Subcommand};
 use std::path::{Path, PathBuf};
 
@@ -109,7 +110,7 @@ pub fn allow(a: &AllowArgs) -> Result<()> {
 }
 
 fn build_entry(a: &AllowArgs) -> Result<config::Entry> {
-    let now = Some(cf::now_unix());
+    let now = Some(Utc::now().timestamp() as f64);
     // clap's required `mode` group guarantees exactly one of these is set.
     if let Some(hash) = &a.hash {
         let hash = hash.to_lowercase();
@@ -273,7 +274,7 @@ fn describe(path: &Path) -> Result<config::Entry> {
         kind: if is_bundle { "bundle" } else { "file" }.into(),
         path: Some(path.display().to_string()),
         resolved: Some(resolved.display().to_string()),
-        added: Some(cf::now_unix()),
+        added: Some(Utc::now().timestamp() as f64),
     })
 }
 

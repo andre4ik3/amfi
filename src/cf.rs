@@ -141,30 +141,10 @@ pub fn plist_from_bytes(bytes: &[u8]) -> Option<Val> {
     from_cf(&unsafe { CFType::wrap_under_create_rule(plist) })
 }
 
-pub fn now_unix() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
-/// Format a Unix timestamp as a short local-ish ISO date for display. Avoids a
-/// timezone dependency by showing UTC.
+/// Format a Unix timestamp as a short UTC date for display.
 pub fn format_date(unix: f64) -> String {
-    let secs = unix as i64;
-    // Days since epoch -> civil date (Howard Hinnant's algorithm).
-    let days = secs.div_euclid(86400);
-    let rem = secs.rem_euclid(86400);
-    let (h, mi, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}Z")
+    chrono::DateTime::from_timestamp(unix as i64, 0)
+        .unwrap_or_default()
+        .format("%Y-%m-%d %H:%M:%SZ")
+        .to_string()
 }
