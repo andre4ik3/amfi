@@ -1,100 +1,22 @@
 //! Minimal CoreFoundation marshaling: a plist value type that converts to and
 //! from CF objects, and CFPreferences access so the config is an ordinary
-//! `defaults` domain (manageable by nix-darwin and `defaults`).
+//! `defaults` domain (manageable by nix-darwin and `defaults`). The CF objects
+//! themselves come from the `core-foundation` crate (RAII, so no manual
+//! retain/release); this module only maps them to and from `Val`.
 
-#![allow(non_upper_case_globals)]
-
+use core_foundation::array::CFArray;
+use core_foundation::base::{CFType, TCFType};
+use core_foundation::boolean::CFBoolean;
+use core_foundation::data::CFData;
+use core_foundation::date::CFDate;
+use core_foundation::dictionary::CFDictionary;
+use core_foundation::propertylist::{self, CFPropertyListMutabilityOptions};
+use core_foundation::string::CFString;
+use core_foundation_sys::propertylist::kCFPropertyListXMLFormat_v1_0;
 use std::collections::BTreeMap;
-use std::ffi::{c_void, CStr};
 
-pub type CFTypeRef = *const c_void;
-type CFStringRef = *const c_void;
-type CFIndex = isize;
-type CFTypeID = usize;
-
-const UTF8: u32 = 0x0800_0100;
 /// Seconds between the Unix epoch and CFAbsoluteTime's 2001-01-01 epoch.
 const CF_EPOCH: f64 = 978_307_200.0;
-
-extern "C" {
-    fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
-    fn CFRelease(cf: CFTypeRef);
-    fn CFGetTypeID(cf: CFTypeRef) -> CFTypeID;
-
-    fn CFStringCreateWithBytes(
-        alloc: *const c_void,
-        bytes: *const u8,
-        len: CFIndex,
-        enc: u32,
-        external: bool,
-    ) -> CFStringRef;
-    fn CFStringGetLength(s: CFStringRef) -> CFIndex;
-    fn CFStringGetCString(s: CFStringRef, buf: *mut i8, size: CFIndex, enc: u32) -> bool;
-    fn CFStringGetTypeID() -> CFTypeID;
-
-    fn CFArrayCreate(
-        alloc: *const c_void,
-        values: *const CFTypeRef,
-        count: CFIndex,
-        callbacks: *const c_void,
-    ) -> CFTypeRef;
-    fn CFArrayGetCount(a: CFTypeRef) -> CFIndex;
-    fn CFArrayGetValueAtIndex(a: CFTypeRef, i: CFIndex) -> CFTypeRef;
-    fn CFArrayGetTypeID() -> CFTypeID;
-
-    fn CFDictionaryCreate(
-        alloc: *const c_void,
-        keys: *const CFTypeRef,
-        values: *const CFTypeRef,
-        count: CFIndex,
-        key_cb: *const c_void,
-        val_cb: *const c_void,
-    ) -> CFTypeRef;
-    fn CFDictionaryGetCount(d: CFTypeRef) -> CFIndex;
-    fn CFDictionaryGetKeysAndValues(d: CFTypeRef, keys: *mut CFTypeRef, values: *mut CFTypeRef);
-    fn CFDictionaryGetTypeID() -> CFTypeID;
-
-    fn CFDateCreate(alloc: *const c_void, at: f64) -> CFTypeRef;
-    fn CFDateGetAbsoluteTime(d: CFTypeRef) -> f64;
-    fn CFDateGetTypeID() -> CFTypeID;
-
-    static kCFBooleanTrue: CFTypeRef;
-    static kCFBooleanFalse: CFTypeRef;
-    fn CFBooleanGetValue(b: CFTypeRef) -> bool;
-    fn CFBooleanGetTypeID() -> CFTypeID;
-
-    fn CFDataCreate(alloc: *const c_void, bytes: *const u8, len: CFIndex) -> CFTypeRef;
-    fn CFDataGetBytePtr(d: CFTypeRef) -> *const u8;
-    fn CFDataGetLength(d: CFTypeRef) -> CFIndex;
-    fn CFPropertyListCreateData(
-        alloc: *const c_void,
-        plist: CFTypeRef,
-        format: CFIndex,
-        options: usize,
-        error: *mut CFTypeRef,
-    ) -> CFTypeRef;
-    fn CFPropertyListCreateWithData(
-        alloc: *const c_void,
-        data: CFTypeRef,
-        options: usize,
-        format: *mut CFIndex,
-        error: *mut CFTypeRef,
-    ) -> CFTypeRef;
-
-    static kCFTypeArrayCallBacks: c_void;
-    static kCFTypeDictionaryKeyCallBacks: c_void;
-    static kCFTypeDictionaryValueCallBacks: c_void;
-
-    fn CFPreferencesCopyValue(
-        key: CFStringRef,
-        app: CFStringRef,
-        user: CFStringRef,
-        host: CFStringRef,
-    ) -> CFTypeRef;
-    fn CFPreferencesSynchronize(app: CFStringRef, user: CFStringRef, host: CFStringRef) -> bool;
-    static kCFPreferencesAnyUser: CFStringRef;
-    static kCFPreferencesAnyHost: CFStringRef;
-}
 
 /// A plist value, enough for our config: strings, arrays, dictionaries, dates.
 #[derive(Clone, Debug, PartialEq)]
@@ -128,103 +50,51 @@ impl Val {
     }
 }
 
-unsafe fn cfstr(s: &str) -> CFStringRef {
-    CFStringCreateWithBytes(
-        std::ptr::null(),
-        s.as_ptr(),
-        s.len() as CFIndex,
-        UTF8,
-        false,
-    )
-}
-
-unsafe fn cfstr_to_string(s: CFStringRef) -> String {
-    let cap = CFStringGetLength(s) * 4 + 16;
-    let mut buf = vec![0i8; cap as usize];
-    if CFStringGetCString(s, buf.as_mut_ptr(), cap, UTF8) {
-        CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned()
-    } else {
-        String::new()
-    }
-}
-
-/// Build a CF object (+1 retained; caller releases). Children are released here
-/// after the container retains them.
-unsafe fn to_cf(v: &Val) -> CFTypeRef {
+/// Build a CF object from a `Val`. The crate's RAII types release on drop, and
+/// containers retain their children, so there is nothing to balance by hand.
+fn to_cf(v: &Val) -> CFType {
     match v {
-        Val::Str(s) => cfstr(s) as CFTypeRef,
-        Val::Bool(b) => {
-            let c = if *b { kCFBooleanTrue } else { kCFBooleanFalse };
-            CFRetain(c)
-        }
-        Val::Date(unix) => CFDateCreate(std::ptr::null(), unix - CF_EPOCH),
+        Val::Str(s) => CFString::new(s).into_CFType(),
+        Val::Bool(b) => CFBoolean::from(*b).into_CFType(),
+        Val::Date(unix) => CFDate::new(unix - CF_EPOCH).into_CFType(),
         Val::Arr(items) => {
-            let kids: Vec<CFTypeRef> = items.iter().map(|v| to_cf(v)).collect();
-            let arr = CFArrayCreate(
-                std::ptr::null(),
-                kids.as_ptr(),
-                kids.len() as CFIndex,
-                &kCFTypeArrayCallBacks,
-            );
-            for k in kids {
-                CFRelease(k);
-            }
-            arr
+            let kids: Vec<CFType> = items.iter().map(to_cf).collect();
+            CFArray::from_CFTypes(&kids).into_CFType()
         }
         Val::Dict(map) => {
-            let keys: Vec<CFTypeRef> = map.keys().map(|k| cfstr(k) as CFTypeRef).collect();
-            let vals: Vec<CFTypeRef> = map.values().map(|v| to_cf(v)).collect();
-            let dict = CFDictionaryCreate(
-                std::ptr::null(),
-                keys.as_ptr(),
-                vals.as_ptr(),
-                keys.len() as CFIndex,
-                &kCFTypeDictionaryKeyCallBacks,
-                &kCFTypeDictionaryValueCallBacks,
-            );
-            for k in keys {
-                CFRelease(k);
-            }
-            for v in vals {
-                CFRelease(v);
-            }
-            dict
+            let pairs: Vec<(CFType, CFType)> = map
+                .iter()
+                .map(|(k, v)| (CFString::new(k).into_CFType(), to_cf(v)))
+                .collect();
+            CFDictionary::from_CFType_pairs(&pairs).into_CFType()
         }
     }
 }
 
-/// Convert a CF object to a `Val` (borrows; does not release). Unknown types
-/// (numbers, bools, data) are dropped — our config does not use them.
-unsafe fn from_cf(cf: CFTypeRef) -> Option<Val> {
-    if cf.is_null() {
-        return None;
-    }
-    let id = CFGetTypeID(cf);
-    if id == CFStringGetTypeID() {
-        Some(Val::Str(cfstr_to_string(cf)))
-    } else if id == CFBooleanGetTypeID() {
-        Some(Val::Bool(CFBooleanGetValue(cf)))
-    } else if id == CFDateGetTypeID() {
-        Some(Val::Date(CFDateGetAbsoluteTime(cf) + CF_EPOCH))
-    } else if id == CFArrayGetTypeID() {
-        let n = CFArrayGetCount(cf);
-        let mut out = Vec::new();
-        for i in 0..n {
-            if let Some(v) = from_cf(CFArrayGetValueAtIndex(cf, i)) {
-                out.push(v);
-            }
-        }
+/// Convert a CF object to a `Val`. Unknown types (numbers, data) are dropped —
+/// our config does not use them.
+fn from_cf(cf: &CFType) -> Option<Val> {
+    if let Some(s) = cf.downcast::<CFString>() {
+        Some(Val::Str(s.to_string()))
+    } else if let Some(b) = cf.downcast::<CFBoolean>() {
+        Some(Val::Bool(b.into()))
+    } else if let Some(d) = cf.downcast::<CFDate>() {
+        Some(Val::Date(d.abs_time() + CF_EPOCH))
+    } else if let Some(a) = cf.downcast::<CFArray>() {
+        let out = a
+            .get_all_values()
+            .into_iter()
+            .filter_map(|p| from_cf(&unsafe { CFType::wrap_under_get_rule(p) }))
+            .collect();
         Some(Val::Arr(out))
-    } else if id == CFDictionaryGetTypeID() {
-        let n = CFDictionaryGetCount(cf) as usize;
-        let mut keys = vec![std::ptr::null(); n];
-        let mut vals = vec![std::ptr::null(); n];
-        CFDictionaryGetKeysAndValues(cf, keys.as_mut_ptr(), vals.as_mut_ptr());
+    } else if let Some(d) = cf.downcast::<CFDictionary>() {
+        let (keys, vals) = d.get_keys_and_values();
         let mut map = BTreeMap::new();
-        for i in 0..n {
-            if CFGetTypeID(keys[i]) == CFStringGetTypeID() {
-                if let Some(v) = from_cf(vals[i]) {
-                    map.insert(cfstr_to_string(keys[i]), v);
+        for (k, v) in keys.into_iter().zip(vals) {
+            let key = unsafe { CFType::wrap_under_get_rule(k) };
+            if let Some(ks) = key.downcast::<CFString>() {
+                if let Some(val) = from_cf(&unsafe { CFType::wrap_under_get_rule(v) }) {
+                    map.insert(ks.to_string(), val);
                 }
             }
         }
@@ -236,62 +106,47 @@ unsafe fn from_cf(cf: CFTypeRef) -> Option<Val> {
 
 /// Read one key of a system-wide (`/Library/Preferences/<app>.plist`) domain.
 pub fn pref_get(app: &str, key: &str) -> Option<Val> {
+    use core_foundation_sys::preferences::{
+        kCFPreferencesAnyHost, kCFPreferencesAnyUser, CFPreferencesCopyValue,
+        CFPreferencesSynchronize,
+    };
+    let a = CFString::new(app);
+    let k = CFString::new(key);
     unsafe {
-        let (a, k) = (cfstr(app), cfstr(key));
         // Drop this process's cfprefsd cache first, so a write by another
         // process (the CLI, defaults, nix-darwin) is seen.
-        CFPreferencesSynchronize(a, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
-        let cf = CFPreferencesCopyValue(k, a, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
-        let out = from_cf(cf);
-        if !cf.is_null() {
-            CFRelease(cf);
+        CFPreferencesSynchronize(
+            a.as_concrete_TypeRef(),
+            kCFPreferencesAnyUser,
+            kCFPreferencesAnyHost,
+        );
+        let cf = CFPreferencesCopyValue(
+            k.as_concrete_TypeRef(),
+            a.as_concrete_TypeRef(),
+            kCFPreferencesAnyUser,
+            kCFPreferencesAnyHost,
+        );
+        if cf.is_null() {
+            return None;
         }
-        CFRelease(a);
-        CFRelease(k);
-        out
+        from_cf(&CFType::wrap_under_create_rule(cf))
     }
 }
 
 /// Serialize a value to an XML plist (for Apple's own preference file, which we
 /// write directly rather than through cfprefsd).
 pub fn plist_to_xml(v: &Val) -> Option<Vec<u8>> {
-    const XML_V1: isize = 100; // kCFPropertyListXMLFormat_v1_0
-    unsafe {
-        let obj = to_cf(v);
-        let data = CFPropertyListCreateData(std::ptr::null(), obj, XML_V1, 0, std::ptr::null_mut());
-        CFRelease(obj);
-        if data.is_null() {
-            return None;
-        }
-        let bytes =
-            std::slice::from_raw_parts(CFDataGetBytePtr(data), CFDataGetLength(data) as usize)
-                .to_vec();
-        CFRelease(data);
-        Some(bytes)
-    }
+    let obj = to_cf(v);
+    let data = propertylist::create_data(obj.as_CFTypeRef(), kCFPropertyListXMLFormat_v1_0).ok()?;
+    Some(data.bytes().to_vec())
 }
 
 /// Parse a plist (XML or binary) into a value.
 pub fn plist_from_bytes(bytes: &[u8]) -> Option<Val> {
-    unsafe {
-        let data = CFDataCreate(std::ptr::null(), bytes.as_ptr(), bytes.len() as CFIndex);
-        if data.is_null() {
-            return None;
-        }
-        let obj = CFPropertyListCreateWithData(
-            std::ptr::null(),
-            data,
-            0,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        );
-        CFRelease(data);
-        let out = from_cf(obj);
-        if !obj.is_null() {
-            CFRelease(obj);
-        }
-        out
-    }
+    const IMMUTABLE: CFPropertyListMutabilityOptions = 0;
+    let data = CFData::from_buffer(bytes);
+    let (plist, _fmt) = propertylist::create_with_data(data, IMMUTABLE).ok()?;
+    from_cf(&unsafe { CFType::wrap_under_create_rule(plist) })
 }
 
 pub fn now_unix() -> f64 {
