@@ -12,21 +12,27 @@ use std::process::Command;
 
 use crate::sys::read_u64;
 use libc::{RTLD_NOW, dlopen};
-use mach2::traps::mach_task_self;
+use mach2::kern_return::KERN_SUCCESS;
+use mach2::mach_port::mach_port_deallocate;
+use mach2::port::mach_port_t;
+use mach2::traps::{mach_task_self, task_for_pid};
+use mach2::vm::mach_vm_write;
 use std::sync::LazyLock;
 use sysctl::Sysctl;
 
-#[ctor::ctor(unsafe)]
-unsafe fn init() {
-    unsafe {
-        dlopen(c"/System/Library/PrivateFrameworks/AppleMobileFileIntegrity.framework/AppleMobileFileIntegrity".as_ptr(), RTLD_NOW);
-    }
-}
 pub static REQUIREMENTS_MANAGER: LazyLock<&AnyClass> = LazyLock::new(|| {
+    let ret;
+    unsafe {
+        ret = dlopen(c"/System/Library/PrivateFrameworks/AppleMobileFileIntegrity.framework/AppleMobileFileIntegrity".as_ptr(), RTLD_NOW);
+    }
+    assert!(
+        !ret.is_null(),
+        "failed to dlopen AppleMobileFileIntegrity.framework"
+    );
     AnyClass::get(c"AMFIRequirementsManager").expect("AMFIRequirementsManager not found")
 });
 
-fn _ivar_offset(name: &CStr) -> u64 {
+fn ivar_offset(name: &CStr) -> u64 {
     REQUIREMENTS_MANAGER
         .instance_variable(name)
         .unwrap_or_else(|| panic!("ivar {name:?} not found"))
@@ -34,13 +40,13 @@ fn _ivar_offset(name: &CStr) -> u64 {
 }
 
 static OFFSET_RESTRICTED_REQUIREMENT: LazyLock<u64> =
-    LazyLock::new(|| _ivar_offset(c"_restrictedRequirement"));
+    LazyLock::new(|| ivar_offset(c"_restrictedRequirement"));
 
 static OFFSET_ALLOW_UNSAFE_DYNAMIC_LINKING: LazyLock<u64> =
-    LazyLock::new(|| _ivar_offset(c"_allowUnsafeDynamicLinking"));
+    LazyLock::new(|| ivar_offset(c"_allowUnsafeDynamicLinking"));
 
 static OFFSET_IS_RUNNING_INTERNAL_BUILD: LazyLock<u64> =
-    LazyLock::new(|| _ivar_offset(c"_isRunningInternalBuild"));
+    LazyLock::new(|| ivar_offset(c"_isRunningInternalBuild"));
 
 pub static SHARED_MANAGER_SLOT: LazyLock<u64> = LazyLock::new(|| {
     let local: *mut AnyObject = unsafe { msg_send![*REQUIREMENTS_MANAGER, sharedManager] };
@@ -108,12 +114,12 @@ pub static CS_ENFORCEMENT_ENABLED: LazyLock<bool> = LazyLock::new(|| {
 /// An attached, validated handle to the live amfid.
 pub struct Amfid {
     task: mach_port_t,
-    pid: pid_t,
+    pid: libc::pid_t,
     manager: u64,
 }
 
 impl Amfid {
-    pub fn pid(&self) -> pid_t {
+    pub fn pid(&self) -> libc::pid_t {
         self.pid
     }
 
@@ -222,7 +228,7 @@ fn poke_amfid() {
     }
 }
 
-fn ensure_amfid() -> anyhow::Result<pid_t> {
+fn ensure_amfid() -> anyhow::Result<libc::pid_t> {
     if let Some(pid) = find_amfid() {
         return Ok(pid);
     }

@@ -9,19 +9,9 @@
 use std::ffi::{CStr, c_int, c_void};
 use std::mem;
 
-// Re-exports used verbatim across the crate. `kevent` is both a struct and a
-// function in libc; it is pulled in under both names so `KEvent { .. }` (type)
-// and `kevent(..)` (call) each resolve.
-pub use libc::{
-    EV_ADD, EV_CLEAR, EV_ENABLE, EVFILT_PROC, EVFILT_VNODE, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXIT,
-    NOTE_EXTEND, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY, close, kevent, kevent as KEvent,
-    kqueue, open, pid_t, utimes,
-};
-pub use mach2::kern_return::{KERN_SUCCESS, kern_return_t};
-pub use mach2::mach_port::mach_port_deallocate;
-pub use mach2::port::mach_port_t;
-pub use mach2::traps::task_for_pid;
-pub use mach2::vm::mach_vm_write;
+use libc::pid_t;
+use mach2::kern_return::{KERN_SUCCESS, kern_return_t};
+use mach2::port::mach_port_t;
 
 /// Mask that extracts the Class pointer from a non-pointer isa on arm64.
 pub const ISA_CLASS_MASK: u64 = 0x0000_000F_FFFF_FFF8;

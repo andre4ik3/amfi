@@ -6,7 +6,6 @@
 //! explicit key is load-bearing. `ManagedBy` marks the file as ours.
 
 use crate::cf::{self, Val};
-use crate::sys::utimes;
 use anyhow::Context;
 use atomicwrites::{AllowOverwrite, AtomicFile};
 use std::ffi::CStr;
@@ -39,7 +38,7 @@ pub fn write(requirement: &str) -> anyhow::Result<()> {
 /// Touch the file so launchd's watch pokes amfid to reload it.
 pub fn trigger_reload() -> anyhow::Result<()> {
     anyhow::ensure!(
-        unsafe { utimes(C_PREFS_PATH.as_ptr(), std::ptr::null()) } == 0,
+        unsafe { libc::utimes(C_PREFS_PATH.as_ptr(), std::ptr::null()) } == 0,
         "cannot touch {C_PREFS_PATH:?}"
     );
     Ok(())

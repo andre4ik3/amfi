@@ -7,6 +7,10 @@
 use crate::config;
 use crate::sys::*;
 use crate::{apply, codesign};
+use libc::{
+    EV_ADD, EV_CLEAR, EV_ENABLE, EVFILT_PROC, EVFILT_VNODE, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXIT,
+    NOTE_EXTEND, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY, kevent, kqueue,
+};
 use std::ffi::CStr;
 
 pub fn run() -> anyhow::Result<()> {
@@ -32,7 +36,7 @@ pub fn run() -> anyhow::Result<()> {
     }
 
     loop {
-        let mut ev = KEvent {
+        let mut ev = kevent {
             ident: 0,
             filter: 0,
             flags: 0,
@@ -65,7 +69,7 @@ pub fn run() -> anyhow::Result<()> {
                 log::info!("config changed; re-asserting policy");
                 // cfprefsd replaces the file by rename, so the fd goes stale.
                 if ev.fflags & (NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE) != 0 {
-                    unsafe { close(cfg_fd) };
+                    unsafe { libc::close(cfg_fd) };
                     if config::ensure_dir().is_ok()
                         && let Ok(fd) = open_evtonly(config::C_DIR)
                     {
@@ -112,7 +116,7 @@ fn reconcile(restart: bool, last_req: &mut Option<String>, last_pid: &mut i32) {
 }
 
 fn open_evtonly(path: &CStr) -> anyhow::Result<i32> {
-    let fd = unsafe { open(path.as_ptr(), O_EVTONLY) };
+    let fd = unsafe { libc::open(path.as_ptr(), O_EVTONLY) };
     anyhow::ensure!(
         fd >= 0,
         "cannot open {path:?} to watch: {}",
@@ -122,7 +126,7 @@ fn open_evtonly(path: &CStr) -> anyhow::Result<i32> {
 }
 
 fn watch_vnode(kq: i32, fd: i32) -> anyhow::Result<()> {
-    let ev = KEvent {
+    let ev = kevent {
         ident: fd as usize,
         filter: EVFILT_VNODE,
         flags: EV_ADD | EV_CLEAR,
@@ -134,7 +138,7 @@ fn watch_vnode(kq: i32, fd: i32) -> anyhow::Result<()> {
 }
 
 fn watch_proc(kq: i32, pid: i32) -> anyhow::Result<()> {
-    let ev = KEvent {
+    let ev = kevent {
         ident: pid as usize,
         filter: EVFILT_PROC,
         flags: EV_ADD | EV_CLEAR | EV_ENABLE,
@@ -145,7 +149,7 @@ fn watch_proc(kq: i32, pid: i32) -> anyhow::Result<()> {
     register(kq, &ev)
 }
 
-fn register(kq: i32, ev: &KEvent) -> anyhow::Result<()> {
+fn register(kq: i32, ev: &kevent) -> anyhow::Result<()> {
     let rc = unsafe { kevent(kq, ev, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
     anyhow::ensure!(
         rc >= 0,
