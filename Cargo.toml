@@ -10,10 +10,15 @@ rust-version = "1.96"
 name = "amfi"
 path = "src/main.rs"
 
+# Only vetted, ubiquitous ABI-binding crates: raw declarations of libSystem /
+# mach / libobjc symbols, no logic of their own. This runs as root and pokes
+# amfid's heap, so nothing with real behaviour belongs here; the project's own
+# logic over these lives in src/sys.rs. The Security and CoreFoundation surface
+# is still hand-declared in src/cf.rs and src/codesign.rs.
 [dependencies]
-# Intentionally none. This runs as root and pokes amfid's heap; every dependency
-# would be code running in that trust boundary. All OS surface is raw FFI to
-# system libraries (libSystem, libobjc, Security, CoreFoundation).
+libc = "0.2.191"
+mach2 = "0.8.1"
+objc-sys = { version = "0.3.5", features = ["apple"] }
 
 [profile.release]
 opt-level = 2

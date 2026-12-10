@@ -101,7 +101,7 @@ unsafe fn singleton_slot(class: Class, local: id) -> Result<u64> {
                 continue;
             }
             let slot = page[rn].wrapping_add((((w >> 10) & 0xFFF) * 8) as u64);
-            if read_u64(mach_task_self_, slot) == Some(local as u64) {
+            if read_u64(mach_task_self(), slot) == Some(local as u64) {
                 found = slot;
             }
         } else if w == 0xD65F_0FFF || w == 0xD65F_03C0 {
@@ -132,7 +132,7 @@ impl Amfid {
     pub fn attach(layout: &Layout) -> Result<Amfid> {
         let pid = ensure_amfid()?;
         let mut task: mach_port_t = 0;
-        let kr = unsafe { task_for_pid(mach_task_self_, pid, &mut task) };
+        let kr = unsafe { task_for_pid(mach_task_self(), pid, &mut task) };
         if kr != KERN_SUCCESS {
             bail!(
                 "task_for_pid({pid}): {}\n       needs root and SIP debugging restrictions off \
@@ -214,7 +214,7 @@ impl Amfid {
 impl Drop for Amfid {
     fn drop(&mut self) {
         if self.task != 0 {
-            unsafe { mach_port_deallocate(mach_task_self_, self.task) };
+            unsafe { mach_port_deallocate(mach_task_self(), self.task) };
         }
     }
 }

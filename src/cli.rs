@@ -236,7 +236,7 @@ fn sysctl_int(name: &str) -> Option<i32> {
     let mut len = std::mem::size_of::<i32>();
     let c = sys::cstr(name);
     let rc = unsafe {
-        sys::sysctlbyname(c.as_ptr(), &mut v as *mut i32 as *mut c_void, &mut len, std::ptr::null(), 0)
+        sys::sysctlbyname(c.as_ptr(), &mut v as *mut i32 as *mut c_void, &mut len, std::ptr::null_mut(), 0)
     };
     (rc == 0).then_some(v)
 }
