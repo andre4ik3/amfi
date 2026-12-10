@@ -39,17 +39,19 @@ fn main() {
 
 /// Read-only diagnostic: resolve the layout, attach amfid, report its state.
 fn probe() -> anyhow::Result<()> {
-    let layout = amfid::Layout::resolve()?;
-    let amfid = amfid::Amfid::attach(&layout)?;
+    let amfid = amfid::Amfid::attach()?;
     println!("amfid pid                     {}", amfid.pid());
-    println!("_isRunningInternalBuild       {}", amfid.gate(&layout)?);
+    println!(
+        "_isRunningInternalBuild       {}",
+        amfid.is_running_internal_build()?
+    );
     println!(
         "_allowUnsafeDynamicLinking    {}",
-        amfid.unsafe_linking(&layout)?
+        amfid.allow_unsafe_dynamic_linking()?
     );
     println!(
         "_restrictedRequirement        {:#x}",
-        amfid.restricted_requirement(&layout)?
+        amfid.restricted_requirement()?
     );
     Ok(())
 }

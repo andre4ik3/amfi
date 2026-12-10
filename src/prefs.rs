@@ -6,12 +6,14 @@
 //! explicit key is load-bearing. `ManagedBy` marks the file as ours.
 
 use crate::cf::{self, Val};
-use crate::sys::{cstr, utimes};
+use crate::sys::utimes;
 use crate::util;
+use std::ffi::CStr;
 use std::fs;
 use std::path::Path;
 
 pub const PREFS_PATH: &str = "/Library/Preferences/com.apple.security.coderequirements.plist";
+pub const C_PREFS_PATH: &CStr = c"/Library/Preferences/com.apple.security.coderequirements.plist";
 /// Value of the `ManagedBy` key marking the file as owned by this tool.
 pub const MANAGED_BY: &str = "dev.andre4ik3.amfi";
 
@@ -31,18 +33,6 @@ pub fn owner() -> anyhow::Result<Option<String>> {
         .map(str::to_string))
 }
 
-/// Refuse to touch the file if another tool owns it.
-pub fn ensure_ours_or_absent() -> anyhow::Result<()> {
-    match owner()? {
-        None => Ok(()),
-        Some(ref m) if m == MANAGED_BY => Ok(()),
-        Some(other) => anyhow::bail!(
-            "{PREFS_PATH} is managed by {other:?}, not this tool; refusing to replace it.\n\
-             remove that tool's service first, then install amfi on a clean slate."
-        ),
-    }
-}
-
 /// Atomically write the preference file with the given requirement.
 pub fn write(requirement: &str) -> anyhow::Result<()> {
     let dict = Val::dict([
@@ -57,10 +47,9 @@ pub fn write(requirement: &str) -> anyhow::Result<()> {
 
 /// Touch the file so launchd's watch pokes amfid to reload it.
 pub fn trigger_reload() -> anyhow::Result<()> {
-    let c = cstr(PREFS_PATH);
     anyhow::ensure!(
-        unsafe { utimes(c.as_ptr(), std::ptr::null()) } == 0,
-        "cannot touch {PREFS_PATH}"
+        unsafe { utimes(C_PREFS_PATH.as_ptr(), std::ptr::null()) } == 0,
+        "cannot touch {C_PREFS_PATH:?}"
     );
     Ok(())
 }

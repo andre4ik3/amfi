@@ -9,10 +9,12 @@
 
 use crate::cf::{self, Val};
 use std::collections::BTreeMap;
+use std::ffi::CStr;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 pub const DIR: &str = "/Library/AMFI/Exceptions";
+pub const C_DIR: &CStr = c"/Library/AMFI/Exceptions";
 pub const OWN: &str = "/Library/AMFI/Exceptions/amfi.plist";
 
 /// An entry amfi's CLI manages (its metadata, for `list`/`remove`).

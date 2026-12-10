@@ -5,7 +5,6 @@
 //! crate; three symbols it does not bind (signing-info extraction and the
 //! requirement-to-string call) are declared below.
 
-use crate::sys::{cstr, dlopen, RTLD_NOW};
 use anyhow::Context;
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, TCFType};
@@ -34,8 +33,6 @@ unsafe impl RefEncode for SecRequirementStruct {
     const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("__SecRequirement", &[]));
 }
 
-const FRAMEWORK: &str =
-    "/System/Library/PrivateFrameworks/AppleMobileFileIntegrity.framework/AppleMobileFileIntegrity";
 /// `kSecCSSigningInformation` — ask for the cdhashes in the signing-info dict.
 const SIGNING_INFORMATION: u32 = 1 << 1;
 
@@ -113,10 +110,6 @@ pub fn cdhashes(path: &Path) -> anyhow::Result<Vec<String>> {
 /// singleton rather than hardcoded (it changes with the OS).
 pub fn stock_requirement() -> anyhow::Result<String> {
     unsafe {
-        anyhow::ensure!(
-            !dlopen(cstr(FRAMEWORK).as_ptr(), RTLD_NOW).is_null(),
-            "dlopen AMFI failed"
-        );
         let cls = AnyClass::get(c"AMFIRequirementsManager")
             .ok_or_else(|| anyhow::anyhow!("AMFIRequirementsManager not found"))?;
         let mgr: *mut AnyObject = msg_send![cls, sharedManager];

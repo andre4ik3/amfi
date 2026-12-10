@@ -113,10 +113,10 @@ fn from_cf(cf: &CFType) -> Option<Val> {
         let mut map = BTreeMap::new();
         for (k, v) in keys.into_iter().zip(vals) {
             let key = unsafe { CFType::wrap_under_get_rule(k) };
-            if let Some(ks) = key.downcast::<CFString>() {
-                if let Some(val) = from_cf(&unsafe { CFType::wrap_under_get_rule(v) }) {
-                    map.insert(ks.to_string(), val);
-                }
+            if let Some(ks) = key.downcast::<CFString>()
+                && let Some(val) = from_cf(&unsafe { CFType::wrap_under_get_rule(v) })
+            {
+                map.insert(ks.to_string(), val);
             }
         }
         Some(Val::Dict(map))

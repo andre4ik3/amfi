@@ -6,21 +6,21 @@
 
 #![allow(clippy::upper_case_acronyms)]
 
-use std::ffi::{c_int, c_void, CStr, CString};
+use std::ffi::{CStr, c_int, c_void};
 use std::mem;
 
 // Re-exports used verbatim across the crate. `kevent` is both a struct and a
 // function in libc; it is pulled in under both names so `KEvent { .. }` (type)
 // and `kevent(..)` (call) each resolve.
 pub use libc::{
-    close, dlopen, kevent, kevent as KEvent, kqueue, open, pid_t, sysctlbyname, utimes,
-    EVFILT_PROC, EVFILT_VNODE, EV_ADD, EV_CLEAR, EV_ENABLE, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXIT,
-    NOTE_EXTEND, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY, RTLD_NOW,
+    EV_ADD, EV_CLEAR, EV_ENABLE, EVFILT_PROC, EVFILT_VNODE, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXIT,
+    NOTE_EXTEND, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY, close, kevent, kevent as KEvent,
+    kqueue, open, pid_t, utimes,
 };
-pub use mach2::kern_return::{kern_return_t, KERN_SUCCESS};
+pub use mach2::kern_return::{KERN_SUCCESS, kern_return_t};
 pub use mach2::mach_port::mach_port_deallocate;
 pub use mach2::port::mach_port_t;
-pub use mach2::traps::{mach_task_self, task_for_pid};
+pub use mach2::traps::task_for_pid;
 pub use mach2::vm::mach_vm_write;
 
 /// Mask that extracts the Class pointer from a non-pointer isa on arm64.
@@ -28,10 +28,6 @@ pub const ISA_CLASS_MASK: u64 = 0x0000_000F_FFFF_FFF8;
 
 pub fn is_root() -> bool {
     unsafe { libc::geteuid() == 0 }
-}
-
-pub fn cstr(s: &str) -> CString {
-    CString::new(s).expect("interior NUL in static string")
 }
 
 pub fn mach_err(kr: kern_return_t) -> String {
@@ -50,8 +46,11 @@ pub fn mach_err(kr: kern_return_t) -> String {
 /// Read `len` bytes from `task` at `addr` into `buf`. Never faults.
 pub unsafe fn vm_read(task: mach_port_t, addr: u64, buf: *mut u8, len: usize) -> bool {
     let mut got: u64 = 0;
-    unsafe { mach2::vm::mach_vm_read_overwrite(task, addr, len as u64, buf as u64, &mut got) == KERN_SUCCESS
-        && got == len as u64 }
+    unsafe {
+        mach2::vm::mach_vm_read_overwrite(task, addr, len as u64, buf as u64, &mut got)
+            == KERN_SUCCESS
+            && got == len as u64
+    }
 }
 
 pub unsafe fn read_u64(task: mach_port_t, addr: u64) -> Option<u64> {
@@ -61,29 +60,7 @@ pub unsafe fn read_u64(task: mach_port_t, addr: u64) -> Option<u64> {
 
 pub unsafe fn read_u8(task: mach_port_t, addr: u64) -> Option<u8> {
     let mut v: u8 = 0;
-   unsafe { vm_read(task, addr, &mut v, 1).then_some(v) }
-}
-
-/// The usable virtual-address bits, for stripping pointer-authentication bits
-/// off pointers read out of an arm64e process.
-pub fn pac_mask() -> u64 {
-    let mut bits: u32 = 0;
-    let mut len = mem::size_of::<u32>();
-    let name = cstr("machdep.virtual_address_size");
-    let rc = unsafe {
-        sysctlbyname(
-            name.as_ptr(),
-            &mut bits as *mut u32 as *mut c_void,
-            &mut len,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if rc != 0 || bits == 0 || bits >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << bits) - 1
-    }
+    unsafe { vm_read(task, addr, &mut v, 1).then_some(v) }
 }
 
 /// Find the pid of the running `amfid`, if any.

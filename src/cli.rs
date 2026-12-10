@@ -1,4 +1,4 @@
-use crate::amfid::Layout;
+use crate::amfid::CS_ENFORCEMENT_ENABLED;
 use crate::apply::apply;
 use crate::cf::{self, Val};
 use crate::{codesign, config, prefs, sys};
@@ -87,8 +87,7 @@ pub fn allow(a: &AllowArgs) -> anyhow::Result<()> {
         codesign::compiles(&format!("({clause})"))?; // reject a bad clause before writing
     }
     config::upsert(entry.clone())?;
-    let layout = Layout::resolve()?;
-    match apply(&layout) {
+    match apply() {
         Ok(a) => {
             let n = entry.clauses.len();
             println!(
@@ -169,8 +168,7 @@ pub fn remove(key: &str) -> anyhow::Result<()> {
     match config::remove(key)? {
         None => anyhow::bail!("no amfi entry matches {key:?}"),
         Some(name) => {
-            let layout = Layout::resolve()?;
-            apply(&layout)?;
+            apply()?;
             println!("removed {name}; amfid policy updated");
             Ok(())
         }
@@ -204,10 +202,9 @@ pub fn list() -> anyhow::Result<()> {
 
 /// `amfi status`
 pub fn status() -> anyhow::Result<()> {
-    let enforcement = sysctl_int("vm.cs_system_enforcement");
     println!(
         "code-signing enforcement      {}",
-        yesno(enforcement == Some(1))
+        yesno(*CS_ENFORCEMENT_ENABLED)
     );
 
     let owner = prefs::owner()?;
@@ -230,14 +227,15 @@ pub fn status() -> anyhow::Result<()> {
     let own = config::load_own().len();
     let third = config::third_party().len();
     let clauses = config::all_clauses().len();
-    println!("allowlist                     {own} amfi entries, {third} drop-in files, {clauses} clauses");
+    println!(
+        "allowlist                     {own} amfi entries, {third} drop-in files, {clauses} clauses"
+    );
 
     if sys::is_root() {
-        let layout = Layout::resolve()?;
-        let amfid = crate::amfid::Amfid::attach(&layout)?;
-        let gate = amfid.gate(&layout)? == 1;
-        let unsafe_off = amfid.unsafe_linking(&layout)? == 0;
-        let has_policy = amfid.restricted_requirement(&layout)? != 0;
+        let amfid = crate::amfid::Amfid::attach()?;
+        let gate = amfid.is_running_internal_build()? == 1;
+        let unsafe_off = amfid.allow_unsafe_dynamic_linking()? == 0;
+        let has_policy = amfid.restricted_requirement()? != 0;
         let live = gate && unsafe_off && has_policy && owner.as_deref() == Some(prefs::MANAGED_BY);
         println!("amfid pid                     {}", amfid.pid());
         println!("amfid honouring policy        {}", yesno(gate));
@@ -281,12 +279,11 @@ fn describe(path: &Path) -> anyhow::Result<config::Entry> {
 fn bundle_id(bundle: &Path) -> Option<String> {
     for rel in ["Contents/Info.plist", "Info.plist"] {
         let info: PathBuf = bundle.join(rel);
-        if let Ok(bytes) = std::fs::read(&info) {
-            if let Some(Val::Dict(d)) = cf::plist_from_bytes(&bytes) {
-                if let Some(id) = d.get("CFBundleIdentifier").and_then(Val::as_str) {
-                    return Some(id.to_string());
-                }
-            }
+        if let Ok(bytes) = std::fs::read(&info)
+            && let Some(Val::Dict(d)) = cf::plist_from_bytes(&bytes)
+            && let Some(id) = d.get("CFBundleIdentifier").and_then(Val::as_str)
+        {
+            return Some(id.to_string());
         }
     }
     None
@@ -305,27 +302,6 @@ fn daemon_loaded() -> bool {
         .unwrap_or(false)
 }
 
-fn sysctl_int(name: &str) -> Option<i32> {
-    use std::ffi::c_void;
-    let mut v: i32 = 0;
-    let mut len = std::mem::size_of::<i32>();
-    let c = sys::cstr(name);
-    let rc = unsafe {
-        sys::sysctlbyname(
-            c.as_ptr(),
-            &mut v as *mut i32 as *mut c_void,
-            &mut len,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    (rc == 0).then_some(v)
-}
-
 fn yesno(b: bool) -> &'static str {
-    if b {
-        "yes"
-    } else {
-        "no"
-    }
+    if b { "yes" } else { "no" }
 }

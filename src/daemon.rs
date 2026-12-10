@@ -4,20 +4,19 @@
 //! exit, so each new instance starts with the gate at zero; re-poking it on
 //! NOTE_EXIT effectively pins a poked amfid.
 
-use crate::amfid::Layout;
 use crate::apply;
 use crate::config;
 use crate::sys::*;
+use std::ffi::CStr;
 
 pub fn run() -> anyhow::Result<()> {
     anyhow::ensure!(is_root(), "the daemon must run as root");
     log::info!("daemon starting");
 
-    let layout = Layout::resolve()?;
     config::ensure_dir()?;
     let mut last_req: Option<String> = None;
     let mut last_pid: i32 = -1;
-    reconcile(&layout, true, &mut last_req, &mut last_pid);
+    reconcile(true, &mut last_req, &mut last_pid);
 
     let kq = unsafe { kqueue() };
     anyhow::ensure!(
@@ -26,7 +25,7 @@ pub fn run() -> anyhow::Result<()> {
         std::io::Error::last_os_error()
     );
 
-    let mut cfg_fd = open_evtonly(config::DIR)?;
+    let mut cfg_fd = open_evtonly(config::C_DIR)?;
     watch_vnode(kq, cfg_fd)?;
     if let Some(pid) = find_amfid() {
         watch_proc(kq, pid)?;
@@ -57,7 +56,7 @@ pub fn run() -> anyhow::Result<()> {
                 log::info!("amfid exited; re-asserting policy");
                 // amfid is fresh; adopt without restarting it (a restart here
                 // would loop against this very handler).
-                reconcile(&layout, false, &mut last_req, &mut last_pid);
+                reconcile(false, &mut last_req, &mut last_pid);
                 if let Some(pid) = find_amfid() {
                     let _ = watch_proc(kq, pid); // re-arm on the new amfid
                 }
@@ -67,14 +66,14 @@ pub fn run() -> anyhow::Result<()> {
                 // cfprefsd replaces the file by rename, so the fd goes stale.
                 if ev.fflags & (NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE) != 0 {
                     unsafe { close(cfg_fd) };
-                    if config::ensure_dir().is_ok() {
-                        if let Ok(fd) = open_evtonly(config::DIR) {
-                            cfg_fd = fd;
-                            let _ = watch_vnode(kq, cfg_fd);
-                        }
+                    if config::ensure_dir().is_ok()
+                        && let Ok(fd) = open_evtonly(config::C_DIR)
+                    {
+                        cfg_fd = fd;
+                        let _ = watch_vnode(kq, cfg_fd);
                     }
                 }
-                reconcile(&layout, true, &mut last_req, &mut last_pid);
+                reconcile(true, &mut last_req, &mut last_pid);
             }
             _ => {}
         }
@@ -84,7 +83,7 @@ pub fn run() -> anyhow::Result<()> {
 /// Apply the current policy unless amfid already holds it (same requirement,
 /// same amfid). `restart` lets a stuck, stably-running amfid be restarted; it is
 /// false on the amfid-exit path, where amfid is already fresh.
-fn reconcile(layout: &Layout, restart: bool, last_req: &mut Option<String>, last_pid: &mut i32) {
+fn reconcile(restart: bool, last_req: &mut Option<String>, last_pid: &mut i32) {
     let req = match apply::requirement() {
         Ok(r) => r,
         Err(e) => return log::error!("cannot compile requirement: {e}"),
@@ -93,9 +92,9 @@ fn reconcile(layout: &Layout, restart: bool, last_req: &mut Option<String>, last
         return; // amfid already holds the current policy
     }
     let result = if restart {
-        apply::apply(layout)
+        apply::apply()
     } else {
-        apply::reassert(layout)
+        apply::reassert()
     };
     match result {
         Ok(a) => {
@@ -111,12 +110,11 @@ fn reconcile(layout: &Layout, restart: bool, last_req: &mut Option<String>, last
     }
 }
 
-fn open_evtonly(path: &str) -> anyhow::Result<i32> {
-    let c = cstr(path);
-    let fd = unsafe { open(c.as_ptr(), O_EVTONLY) };
+fn open_evtonly(path: &CStr) -> anyhow::Result<i32> {
+    let fd = unsafe { open(path.as_ptr(), O_EVTONLY) };
     anyhow::ensure!(
         fd >= 0,
-        "cannot open {path} to watch: {}",
+        "cannot open {path:?} to watch: {}",
         std::io::Error::last_os_error()
     );
     Ok(fd)
