@@ -149,14 +149,8 @@ pub fn status() -> Result<()> {
         }
     );
 
-    let loaded = std::process::Command::new("/bin/launchctl")
-        .args(["print", &format!("system/{}", service::LABEL)])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    println!("daemon                        {}", if loaded { "running" } else { "not installed" });
+    let daemon = if service::loaded() { "running" } else { "not installed" };
+    println!("daemon                        {daemon}");
 
     let own = config::load_own().len();
     let third = config::third_party().len();

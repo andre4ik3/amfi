@@ -4,7 +4,6 @@ use crate::cf::{self, Val};
 use crate::err::Result;
 use crate::sys::is_root;
 use crate::{bail, ensure, prefs, util};
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
@@ -63,24 +62,16 @@ fn install_binary() -> Result<()> {
 }
 
 fn write_job() -> Result<()> {
-    let mut d = BTreeMap::new();
-    d.insert("Label".to_string(), Val::Str(LABEL.to_string()));
-    d.insert(
-        "ProgramArguments".to_string(),
-        Val::Arr(vec![
-            Val::Str(BINARY.to_string()),
-            Val::Str("daemon".to_string()),
-        ]),
-    );
-    d.insert("RunAtLoad".to_string(), Val::Bool(true));
-    d.insert("KeepAlive".to_string(), Val::Bool(true));
-    d.insert(
-        "ProcessType".to_string(),
-        Val::Str("Interactive".to_string()),
-    );
-    d.insert("StandardOutPath".to_string(), Val::Str(LOG.to_string()));
-    d.insert("StandardErrorPath".to_string(), Val::Str(LOG.to_string()));
-    let xml = cf::plist_to_xml(&Val::Dict(d))
+    let d = Val::dict([
+        ("Label", LABEL.into()),
+        ("ProgramArguments", Val::arr([BINARY.into(), "daemon".into()])),
+        ("RunAtLoad", true.into()),
+        ("KeepAlive", true.into()),
+        ("ProcessType", "Interactive".into()),
+        ("StandardOutPath", LOG.into()),
+        ("StandardErrorPath", LOG.into()),
+    ]);
+    let xml = cf::plist_to_xml(&d)
         .ok_or_else(|| crate::err::Error("cannot serialize the LaunchDaemon plist".into()))?;
     util::write_atomic(Path::new(JOB), &xml, 0o644)
 }
@@ -94,7 +85,7 @@ fn bootstrap() -> Result<()> {
     run(&["bootstrap", "system", JOB])
 }
 
-fn loaded() -> bool {
+pub fn loaded() -> bool {
     Command::new("/bin/launchctl")
         .args(["print", &format!("system/{LABEL}")])
         .stdout(std::process::Stdio::null())

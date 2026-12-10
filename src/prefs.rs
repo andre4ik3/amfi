@@ -9,7 +9,6 @@ use crate::cf::{self, Val};
 use crate::err::Result;
 use crate::sys::{cstr, utimes};
 use crate::{bail, ensure, util};
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -47,14 +46,12 @@ pub fn ensure_ours_or_absent() -> Result<()> {
 
 /// Atomically write the preference file with the given requirement.
 pub fn write(requirement: &str) -> Result<()> {
-    let mut dict = BTreeMap::new();
-    dict.insert("ManagedBy".to_string(), Val::Str(MANAGED_BY.to_string()));
-    dict.insert(
-        "Entitlements".to_string(),
-        Val::Str(requirement.to_string()),
-    );
-    dict.insert("AllowUnsafeDynamicLinking".to_string(), Val::Bool(false));
-    let xml = cf::plist_to_xml(&Val::Dict(dict))
+    let dict = Val::dict([
+        ("ManagedBy", MANAGED_BY.into()),
+        ("Entitlements", requirement.into()),
+        ("AllowUnsafeDynamicLinking", false.into()),
+    ]);
+    let xml = cf::plist_to_xml(&dict)
         .ok_or_else(|| crate::err::Error("cannot serialize the preference plist".into()))?;
     util::write_atomic(Path::new(PREFS_PATH), &xml, 0o644)
 }

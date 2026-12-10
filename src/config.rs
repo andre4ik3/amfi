@@ -171,10 +171,11 @@ fn save_own(entries: &[Entry]) -> Result<()> {
         }
         meta.insert(e.name.clone(), Val::Dict(d));
     }
-    let mut root = BTreeMap::new();
-    root.insert("Requirements".to_string(), Val::Arr(requirements));
-    root.insert("Entries".to_string(), Val::Dict(meta));
-    let xml = cf::plist_to_xml(&Val::Dict(root))
+    let root = Val::dict([
+        ("Requirements", Val::Arr(requirements)),
+        ("Entries", Val::Dict(meta)),
+    ]);
+    let xml = cf::plist_to_xml(&root)
         .ok_or_else(|| crate::err::Error("cannot serialize amfi.plist".into()))?;
     crate::util::write_atomic(Path::new(OWN), &xml, 0o644)
 }

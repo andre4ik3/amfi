@@ -29,7 +29,32 @@ pub enum Val {
     Date(f64),
 }
 
+impl From<&str> for Val {
+    fn from(s: &str) -> Self {
+        Val::Str(s.to_string())
+    }
+}
+impl From<String> for Val {
+    fn from(s: String) -> Self {
+        Val::Str(s)
+    }
+}
+impl From<bool> for Val {
+    fn from(b: bool) -> Self {
+        Val::Bool(b)
+    }
+}
+
 impl Val {
+    /// Build a `Dict` from string-keyed pairs: `Val::dict([("K", v.into())])`.
+    pub fn dict<const N: usize>(pairs: [(&str, Val); N]) -> Val {
+        Val::Dict(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    }
+    /// Build an `Arr` from anything iterable of `Val`.
+    pub fn arr(items: impl IntoIterator<Item = Val>) -> Val {
+        Val::Arr(items.into_iter().collect())
+    }
+
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Val::Str(s) => Some(s),
