@@ -1,11 +1,5 @@
 #!/bin/sh
-# Build amfi.pkg (unsigned by default).
-#
-#   CODESIGN_ID     identity for the binary (default: - , ad-hoc). Ad-hoc is
-#                   enough for the amfid poke and for SIP-off machines.
-#   PRODUCTSIGN_ID  "Developer ID Installer: …" to sign the .pkg (optional).
-#                   Notarization is optional too — SIP-off hosts have Gatekeeper
-#                   off anyway, so an unsigned CLI install works for them.
+
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 
@@ -40,10 +34,10 @@ productbuild \
   --resources pkg/Resources \
   --plugins pkg/PlugIns \
   --package-path "$OUT" \
-  "$OUT/amfi-$VERSION.pkg"
+  "$OUT/amfi.pkg"
 
 if [ -n "${PRODUCTSIGN_ID:-}" ]; then
-    productsign --sign "$PRODUCTSIGN_ID" "$OUT/amfi-$VERSION.pkg" "$OUT/amfi-$VERSION-signed.pkg"
-    echo "signed: $OUT/amfi-$VERSION-signed.pkg"
+    productsign --sign "$PRODUCTSIGN_ID" "$OUT/amfi.pkg" "$OUT/amfi-signed.pkg"
+    echo "signed: $OUT/amfi-signed.pkg"
 fi
-echo "built:  $OUT/amfi-$VERSION.pkg"
+echo "built:  $OUT/amfi.pkg"

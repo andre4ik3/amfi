@@ -1,0 +1,24 @@
+name: CI
+on: push
+
+jobs:
+  check:
+    name: "Check"
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v7
+      - run: make check
+
+  package:
+    name: "Build Package"
+    runs-on: macos-latest
+    needs: [check]
+
+    steps:
+      - uses: actions/checkout@v7
+      - run: make pkg
+      - uses: actions/upload-artifact@v7
+        with:
+          path: build/pkg/amfi.pkg
+          archive: false
