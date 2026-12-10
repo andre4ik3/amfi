@@ -19,5 +19,6 @@ rustPlatform.buildRustPackage {
     inherit (cargo.package) description;
     mainProgram = "amfi";
     platforms = [ "aarch64-darwin" ];
+    license = lib.licenses.unlicense;
   };
 }
