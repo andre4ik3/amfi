@@ -8,11 +8,12 @@ use crate::amfid::Layout;
 use crate::apply;
 use crate::err::Result;
 use crate::sys::*;
-use crate::{bail, cf, config, ensure};
+use crate::{bail, config, ensure};
+use log::{error, info};
 
 pub fn run() -> Result<()> {
     ensure!(is_root(), "the daemon must run as root");
-    log("daemon starting");
+    info!("daemon starting");
 
     let layout = Layout::resolve()?;
     config::ensure_dir()?;
@@ -55,7 +56,7 @@ pub fn run() -> Result<()> {
 
         match ev.filter {
             EVFILT_PROC if ev.fflags & NOTE_EXIT != 0 => {
-                log("amfid exited; re-asserting policy");
+                info!("amfid exited; re-asserting policy");
                 // amfid is fresh; adopt without restarting it (a restart here
                 // would loop against this very handler).
                 reconcile(&layout, false, &mut last_req, &mut last_pid);
@@ -64,7 +65,7 @@ pub fn run() -> Result<()> {
                 }
             }
             EVFILT_VNODE => {
-                log("config changed; re-asserting policy");
+                info!("config changed; re-asserting policy");
                 // cfprefsd replaces the file by rename, so the fd goes stale.
                 if ev.fflags & (NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE) != 0 {
                     unsafe { close(cfg_fd) };
@@ -88,7 +89,7 @@ pub fn run() -> Result<()> {
 fn reconcile(layout: &Layout, restart: bool, last_req: &mut Option<String>, last_pid: &mut i32) {
     let req = match apply::requirement() {
         Ok(r) => r,
-        Err(e) => return log(&format!("cannot compile requirement: {e}")),
+        Err(e) => return error!("cannot compile requirement: {e}"),
     };
     if last_req.as_ref() == Some(&req) && find_amfid() == Some(*last_pid) {
         return; // amfid already holds the current policy
@@ -102,12 +103,12 @@ fn reconcile(layout: &Layout, restart: bool, last_req: &mut Option<String>, last
         Ok(a) => {
             *last_req = Some(req);
             *last_pid = a.amfid_pid;
-            log(&format!(
+            info!(
                 "policy applied: {} clauses, amfid pid {}",
                 a.clause_count, a.amfid_pid
-            ));
+            );
         }
-        Err(e) => log(&format!("apply failed: {e}")),
+        Err(e) => error!("apply failed: {e}"),
     }
 }
 
@@ -154,8 +155,4 @@ fn register(kq: i32, ev: &KEvent) -> Result<()> {
         std::io::Error::last_os_error()
     );
     Ok(())
-}
-
-fn log(message: &str) {
-    eprintln!("{} {message}", cf::format_date(cf::now_unix()));
 }

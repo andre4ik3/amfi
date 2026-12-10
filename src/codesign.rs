@@ -161,7 +161,7 @@ pub fn compile_requirement(stock: &str, clauses: &[String]) -> Result<String> {
         }
         let wrapped = format!("({clause})");
         if compiles(&wrapped).is_err() {
-            eprintln!("amfi: skipping requirement clause that does not compile: {clause}");
+            log::warn!("skipping requirement clause that does not compile: {clause}");
             continue;
         }
         text.push_str(" or ");

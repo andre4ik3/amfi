@@ -41,8 +41,8 @@ pub fn all_clauses() -> Vec<String> {
             continue;
         }
         if !secure_file(&path) {
-            eprintln!(
-                "amfi: skipping entry file not owned by root or writable by others: {}",
+            log::warn!(
+                "skipping entry file not owned by root or writable by others: {}",
                 path.display()
             );
             continue;

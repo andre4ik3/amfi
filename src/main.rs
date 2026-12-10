@@ -15,6 +15,10 @@ use cli::{Cli, Cmd};
 use err::Result;
 
 fn main() {
+    // Default to info so the daemon's progress lands in its log without
+    // RUST_LOG set; the env var still overrides.
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+
     let result = match Cli::parse().cmd {
         Cmd::Allow(a) => cli::allow(&a),
         Cmd::Remove { key } => cli::remove(&key),
