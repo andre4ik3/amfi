@@ -7,6 +7,8 @@
 use crate::err::Result;
 use crate::sys::*;
 use crate::{bail, ensure};
+use objc2::runtime::{AnyClass, AnyObject};
+use objc2::{msg_send, sel};
 use std::process::Command;
 
 const FRAMEWORK: &str =
@@ -14,10 +16,14 @@ const FRAMEWORK: &str =
 const MANAGER_CLASS: &str = "AMFIRequirementsManager";
 const UNSUPPORTED: &str = "this macOS build is not supported (amfid layout changed)";
 
+fn err(msg: String) -> crate::err::Error {
+    crate::err::Error(msg)
+}
+
 /// Offsets and addresses resolved once, in this process, from the live ObjC
 /// runtime — never hardcoded. A layout change is an error, not a wild write.
 pub struct Layout {
-    class: Class,
+    class: &'static AnyClass,
     pub off_restricted: u64,
     pub off_unsafe: u64,
     pub off_internal: u64,
@@ -31,19 +37,13 @@ impl Layout {
             if dlopen(cstr(FRAMEWORK).as_ptr(), RTLD_NOW).is_null() {
                 bail!("dlopen AppleMobileFileIntegrity failed");
             }
-            let class = objc_getClass(cstr(MANAGER_CLASS).as_ptr());
-            ensure!(
-                !class.is_null(),
-                "class {MANAGER_CLASS} not found — {UNSUPPORTED}"
-            );
+            let class = AnyClass::get(c"AMFIRequirementsManager")
+                .ok_or_else(|| err(format!("class {MANAGER_CLASS} not found — {UNSUPPORTED}")))?;
             let off_restricted = ivar_offset(class, "_restrictedRequirement")?;
             let off_unsafe = ivar_offset(class, "_allowUnsafeDynamicLinking")?;
             let off_internal = ivar_offset(class, "_isRunningInternalBuild")?;
 
-            let local = msg_send0(
-                class as id,
-                sel_registerName(cstr("sharedManager").as_ptr()),
-            );
+            let local: *mut AnyObject = msg_send![class, sharedManager];
             ensure!(
                 !local.is_null(),
                 "+[{MANAGER_CLASS} sharedManager] returned nil"
@@ -62,10 +62,11 @@ impl Layout {
     }
 }
 
-unsafe fn ivar_offset(class: Class, name: &str) -> Result<u64> {
-    let iv = class_getInstanceVariable(class, cstr(name).as_ptr());
-    ensure!(!iv.is_null(), "ivar {name} not found — {UNSUPPORTED}");
-    Ok(ivar_getOffset(iv) as u64)
+unsafe fn ivar_offset(class: &AnyClass, name: &str) -> Result<u64> {
+    let iv = class
+        .instance_variable(cstr(name).as_c_str())
+        .ok_or_else(|| err(format!("ivar {name} not found — {UNSUPPORTED}")))?;
+    Ok(iv.offset() as u64)
 }
 
 /// Decode `+[AMFIRequirementsManager sharedManager]` and return the static slot
@@ -73,11 +74,11 @@ unsafe fn ivar_offset(class: Class, name: &str) -> Result<u64> {
 /// process just built. The slot lives in the dyld shared cache at the same VA
 /// in every process (confirmed across arch), so amfid's singleton is at the
 /// same address this resolves.
-unsafe fn singleton_slot(class: Class, local: id) -> Result<u64> {
-    let sel = sel_registerName(cstr("sharedManager").as_ptr());
-    let m = class_getClassMethod(class, sel);
-    ensure!(!m.is_null(), "no +sharedManager method — {UNSUPPORTED}");
-    let code = method_getImplementation(m) as *const u32;
+unsafe fn singleton_slot(class: &AnyClass, local: *mut AnyObject) -> Result<u64> {
+    let m = class
+        .class_method(sel!(sharedManager))
+        .ok_or_else(|| err(format!("no +sharedManager method — {UNSUPPORTED}")))?;
+    let code = m.implementation() as usize as *const u32;
 
     let mut page = [0u64; 32];
     let mut have = [false; 32];
@@ -156,7 +157,8 @@ impl Amfid {
         let remote_isa = unsafe { read_u64(task, manager) }
             .ok_or_else(|| crate::err::Error("cannot read manager isa".into()))?;
         ensure!(
-            (remote_isa & ISA_CLASS_MASK) == (layout.class as u64 & ISA_CLASS_MASK),
+            (remote_isa & ISA_CLASS_MASK)
+                == (layout.class as *const AnyClass as u64 & ISA_CLASS_MASK),
             "object in amfid is not an {MANAGER_CLASS} — {UNSUPPORTED}"
         );
 

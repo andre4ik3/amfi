@@ -12,8 +12,9 @@ path = "src/main.rs"
 
 # Vetted, ubiquitous Apple/system bindings only. The -sys crates are raw symbol
 # declarations with no logic of their own; core-foundation / security-framework
-# add thin RAII wrappers. This runs as root and pokes amfid's heap, so the
-# project's own logic sits in src/sys.rs, src/cf.rs and src/codesign.rs over
+# add thin RAII wrappers, and objc2 is the typed ObjC runtime (used directly in
+# src/amfid.rs and src/codesign.rs). This runs as root and pokes amfid's heap, so
+# the project's own logic sits in src/sys.rs, src/cf.rs and src/codesign.rs over
 # these — not in any dependency. Three code-signing symbols these crates do not
 # bind are still declared by hand in src/codesign.rs.
 [dependencies]
@@ -22,7 +23,7 @@ core-foundation = "0.10.1"
 core-foundation-sys = "0.8.7"
 libc = "0.2.191"
 mach2 = "0.8.1"
-objc-sys = { version = "0.3.5", features = ["apple"] }
+objc2 = "0.6.5"
 security-framework = "3.7.0"
 security-framework-sys = "2.17.0"
 

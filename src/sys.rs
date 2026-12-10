@@ -1,33 +1,13 @@
-//! System interface. The raw symbol declarations come from the `libc`, `mach2`,
-//! and `objc-sys` crates; this module is the thin project-specific layer over
-//! them — the ObjC runtime calls retyped to raw pointers (so amfid's decoder can
-//! treat an IMP as a code address), the "never faults" task-memory reads, and
-//! the amfid/PAC helpers. The Security/CoreFoundation surface lives elsewhere
-//! (src/cf.rs, src/codesign.rs), still hand-declared.
+//! System interface: thin helpers over the `libc` and `mach2` crates — the
+//! "never faults" task-memory reads, the amfid/PAC helpers, and the re-exports
+//! used across the crate. The ObjC runtime is reached directly through `objc2`
+//! at its two call sites (src/amfid.rs, src/codesign.rs); the Security and
+//! CoreFoundation surface lives in src/codesign.rs and src/cf.rs.
 
-// The ObjC wrappers keep the runtime's own C names, so callers read like the
-// runtime API they shadow.
-#![allow(
-    non_camel_case_types,
-    non_snake_case,
-    non_upper_case_globals,
-    clippy::upper_case_acronyms
-)]
+#![allow(clippy::upper_case_acronyms)]
 
-use objc_sys::{objc_class, objc_ivar, objc_method, objc_selector};
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::ffi::{c_int, c_void, CStr, CString};
 use std::mem;
-
-// Raw pointers to ObjC runtime objects. Kept as `*mut c_void` (rather than the
-// crate's distinct pointee types) because amfid.rs does raw arithmetic on them —
-// e.g. reads an IMP as `*const u32` to decode instructions. The wrappers below
-// are the single place those convert to the crate's typed signatures.
-pub type id = *mut c_void;
-pub type SEL = *const c_void;
-pub type Class = *mut c_void;
-pub type Method = *mut c_void;
-pub type Ivar = *mut c_void;
-pub type IMP = *const c_void;
 
 // Re-exports used verbatim across the crate. `kevent` is both a struct and a
 // function in libc; it is pulled in under both names so `KEvent { .. }` (type)
@@ -63,44 +43,6 @@ pub fn mach_err(kr: kern_return_t) -> String {
             CStr::from_ptr(p).to_string_lossy().into_owned()
         }
     }
-}
-
-// --- ObjC runtime: crate declarations, retyped to this module's raw pointers. ---
-
-pub unsafe fn objc_getClass(name: *const c_char) -> Class {
-    objc_sys::objc_getClass(name) as Class
-}
-
-pub unsafe fn sel_registerName(name: *const c_char) -> SEL {
-    objc_sys::sel_registerName(name) as SEL
-}
-
-pub unsafe fn class_getClassMethod(cls: Class, sel: SEL) -> Method {
-    objc_sys::class_getClassMethod(cls as *const objc_class, sel as *const objc_selector) as Method
-}
-
-pub unsafe fn method_getImplementation(m: Method) -> IMP {
-    // objc-sys types an IMP as a nullable fn pointer; amfid wants its address.
-    match objc_sys::method_getImplementation(m as *const objc_method) {
-        Some(f) => f as *const c_void,
-        None => std::ptr::null(),
-    }
-}
-
-pub unsafe fn class_getInstanceVariable(cls: Class, name: *const c_char) -> Ivar {
-    objc_sys::class_getInstanceVariable(cls as *const objc_class, name) as Ivar
-}
-
-pub unsafe fn ivar_getOffset(iv: Ivar) -> isize {
-    objc_sys::ivar_getOffset(iv as *const objc_ivar)
-}
-
-/// Call `objc_msgSend` with a `(id, SEL) -> id` prototype. Safe on arm64 for a
-/// zero-argument object-returning selector.
-pub unsafe fn msg_send0(recv: id, sel: SEL) -> id {
-    let base: unsafe extern "C" fn() = objc_sys::objc_msgSend;
-    let f: unsafe extern "C" fn(id, SEL) -> id = mem::transmute(base);
-    f(recv, sel)
 }
 
 // --- task memory ---

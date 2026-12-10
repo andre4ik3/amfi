@@ -39,7 +39,7 @@ No separate `codesign` step is needed.
 | `src/prefs.rs` | Apple's preference file and its `ManagedBy` ownership |
 | `src/daemon.rs` | The `kevent()` loop |
 | `src/cf.rs` | CoreFoundation property lists and preferences, dates |
-| `src/sys.rs` | libSystem/mach/objc glue over the binding crates; `find_amfid` |
+| `src/sys.rs` | libSystem/mach helpers over the binding crates; task-memory reads, `find_amfid` |
 | `src/util.rs` | Atomic root-owned file writes |
 | `src/err.rs` | The string error type and the `bail!`/`ensure!` macros |
 

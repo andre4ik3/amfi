@@ -7,7 +7,7 @@
 
 use crate::ensure;
 use crate::err::Result;
-use crate::sys::{cstr, dlopen, id, msg_send0, objc_getClass, sel_registerName, RTLD_NOW};
+use crate::sys::{cstr, dlopen, RTLD_NOW};
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, TCFType};
 use core_foundation::data::{CFData, CFDataRef};
@@ -17,12 +17,23 @@ use core_foundation::url::CFURL;
 use core_foundation_sys::base::OSStatus;
 use core_foundation_sys::dictionary::CFDictionaryRef;
 use core_foundation_sys::string::CFStringRef;
+use objc2::encode::{Encoding, RefEncode};
+use objc2::msg_send;
+use objc2::runtime::{AnyClass, AnyObject};
 use security_framework::os::macos::code_signing::{Flags, SecRequirement, SecStaticCode};
 use security_framework_sys::code_signing::{
     SecRequirementRef, SecStaticCodeCheckValidity, SecStaticCodeRef,
 };
 use std::path::Path;
 use std::str::FromStr;
+
+/// The opaque `struct __SecRequirement` that `-restrictedRequirement` returns,
+/// modeled only so objc2 can verify the message's return encoding
+/// (`^{__SecRequirement=}`); the value is used as a `SecRequirementRef`.
+struct SecRequirementStruct;
+unsafe impl RefEncode for SecRequirementStruct {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("__SecRequirement", &[]));
+}
 
 const FRAMEWORK: &str =
     "/System/Library/PrivateFrameworks/AppleMobileFileIntegrity.framework/AppleMobileFileIntegrity";
@@ -117,14 +128,12 @@ pub fn stock_requirement() -> Result<String> {
             !dlopen(cstr(FRAMEWORK).as_ptr(), RTLD_NOW).is_null(),
             "dlopen AMFI failed"
         );
-        let cls = objc_getClass(cstr("AMFIRequirementsManager").as_ptr());
-        ensure!(!cls.is_null(), "AMFIRequirementsManager not found");
-        let mgr = msg_send0(cls as id, sel_registerName(cstr("sharedManager").as_ptr()));
+        let cls = AnyClass::get(c"AMFIRequirementsManager")
+            .ok_or_else(|| err("AMFIRequirementsManager not found".into()))?;
+        let mgr: *mut AnyObject = msg_send![cls, sharedManager];
         ensure!(!mgr.is_null(), "sharedManager returned nil");
-        let req = msg_send0(
-            mgr,
-            sel_registerName(cstr("restrictedRequirement").as_ptr()),
-        ) as SecRequirementRef;
+        let req: *mut SecRequirementStruct = msg_send![mgr, restrictedRequirement];
+        let req = req as SecRequirementRef;
         ensure!(
             !req.is_null(),
             "no stock restricted requirement — unsupported macOS build"
