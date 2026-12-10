@@ -1,5 +1,3 @@
-//! amfi — allowlist ad-hoc signed binaries to carry Apple-private entitlements.
-
 mod amfid;
 mod apply;
 mod cf;
@@ -24,7 +22,7 @@ fn main() {
         Cmd::Status => cli::status(),
         Cmd::Daemon => daemon::run(),
         Cmd::Probe => probe(),
-        Cmd::Hashes { path } => hashes(&path),
+        Cmd::Hash { path } => hashes(&path),
         Cmd::Requirement => requirement(),
         // The poke: amfi runs itself with this so the kernel validates its
         // ad-hoc signature, which starts amfid and builds its singleton.

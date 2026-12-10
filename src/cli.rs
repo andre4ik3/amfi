@@ -1,5 +1,3 @@
-//! User-facing commands.
-
 use crate::amfid::Layout;
 use crate::apply::apply;
 use crate::cf::{self, Val};
@@ -39,13 +37,13 @@ pub enum Cmd {
     /// Do nothing (amfi runs itself with this to make amfid validate it)
     #[command(hide = true)]
     Nop,
-    /// Diagnostic: resolve the layout, attach amfid, report its state
-    Probe,
-    /// Diagnostic: print the cdhashes of a path
-    Hashes {
+    /// Print the cdhash(es) of a path
+    Hash {
         /// A bundle or Mach-O file
         path: PathBuf,
     },
+    /// Diagnostic: resolve the layout, attach amfid, report its state
+    Probe,
     /// Diagnostic: print the stock and compiled requirement
     Requirement,
 }

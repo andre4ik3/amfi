@@ -19,7 +19,7 @@ let
     '') cfg.requirements}
 
     ${lib.concatMapStringsSep "\n" (path: ''
-      for line in $(amfi hashes ${lib.escapeShellArg path}); do
+      for line in $(amfi hash ${lib.escapeShellArg path}); do
         plutil -insert Requirements -string "cdhash H\"$line\"" -append "$out"
       done
     '') cfg.paths}
