@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
     name = "amfi",
     version,
     about = "Allowlist ad-hoc signed binaries to carry Apple-private entitlements",
-    after_help = "allow and remove need sudo. The daemon is installed by the package or nix-darwin."
+    after_help = "allow and remove need sudo"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -302,8 +302,6 @@ fn bundle_id(bundle: &Path) -> Option<String> {
     None
 }
 
-/// The launchd label of the policy daemon, which the `.pkg` or the nix-darwin
-/// module installs — the tool no longer manages the job itself.
 const DAEMON_LABEL: &str = "dev.andre4ik3.amfi";
 
 /// Whether the policy daemon is loaded in launchd.
