@@ -9,11 +9,10 @@ use crate::apply;
 use crate::err::Result;
 use crate::sys::*;
 use crate::{bail, config, ensure};
-use log::{error, info};
 
 pub fn run() -> Result<()> {
     ensure!(is_root(), "the daemon must run as root");
-    info!("daemon starting");
+    log::info!("daemon starting");
 
     let layout = Layout::resolve()?;
     config::ensure_dir()?;
@@ -56,7 +55,7 @@ pub fn run() -> Result<()> {
 
         match ev.filter {
             EVFILT_PROC if ev.fflags & NOTE_EXIT != 0 => {
-                info!("amfid exited; re-asserting policy");
+                log::info!("amfid exited; re-asserting policy");
                 // amfid is fresh; adopt without restarting it (a restart here
                 // would loop against this very handler).
                 reconcile(&layout, false, &mut last_req, &mut last_pid);
@@ -65,7 +64,7 @@ pub fn run() -> Result<()> {
                 }
             }
             EVFILT_VNODE => {
-                info!("config changed; re-asserting policy");
+                log::info!("config changed; re-asserting policy");
                 // cfprefsd replaces the file by rename, so the fd goes stale.
                 if ev.fflags & (NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE) != 0 {
                     unsafe { close(cfg_fd) };
@@ -89,7 +88,7 @@ pub fn run() -> Result<()> {
 fn reconcile(layout: &Layout, restart: bool, last_req: &mut Option<String>, last_pid: &mut i32) {
     let req = match apply::requirement() {
         Ok(r) => r,
-        Err(e) => return error!("cannot compile requirement: {e}"),
+        Err(e) => return log::error!("cannot compile requirement: {e}"),
     };
     if last_req.as_ref() == Some(&req) && find_amfid() == Some(*last_pid) {
         return; // amfid already holds the current policy
@@ -103,12 +102,13 @@ fn reconcile(layout: &Layout, restart: bool, last_req: &mut Option<String>, last
         Ok(a) => {
             *last_req = Some(req);
             *last_pid = a.amfid_pid;
-            info!(
+            log::info!(
                 "policy applied: {} clauses, amfid pid {}",
-                a.clause_count, a.amfid_pid
+                a.clause_count,
+                a.amfid_pid
             );
         }
-        Err(e) => error!("apply failed: {e}"),
+        Err(e) => log::error!("apply failed: {e}"),
     }
 }
 
