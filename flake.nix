@@ -19,6 +19,14 @@
         };
       };
 
+      darwinModules = rec {
+        default = amfi;
+        amfi = {
+          imports = [ ./module.nix ];
+          services.amfi.package = self.packages.aarch64-darwin.amfi;
+        };
+      };
+
       devShells.aarch64-darwin.default = import ./shell.nix { inherit pkgs; };
     };
 }
