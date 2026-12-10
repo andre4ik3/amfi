@@ -13,63 +13,35 @@ mod service;
 mod sys;
 mod util;
 
+use clap::Parser;
+use cli::{Cli, Cmd};
 use err::Result;
-use std::path::PathBuf;
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let cmd = args.get(1).map(String::as_str).unwrap_or("help");
-    let rest = &args[args.len().min(2)..];
-
     // The amfid poke: validating this ad-hoc signed binary starts amfid and
-    // makes it build its singleton. Must stay first and do nothing else.
-    if cmd == "--nop" {
+    // makes it build its singleton. Must stay first, do nothing else, and
+    // bypass clap (which would reject the bare `--nop`).
+    if std::env::args().nth(1).as_deref() == Some("--nop") {
         return;
     }
 
-    let result = match cmd {
-        "allow" => cli::allow(rest),
-        "remove" => cli::remove(rest),
-        "list" => cli::list(),
-        "status" => cli::status(),
-        "install" => service::install(),
-        "uninstall" => service::uninstall(),
-        "daemon" => daemon::run(),
-        // Diagnostics.
-        "probe" => probe(),
-        "hashes" => hashes(rest.first()),
-        "requirement" => requirement(),
-        "help" | "-h" | "--help" => {
-            usage();
-            Ok(())
-        }
-        other => {
-            eprintln!("amfi: unknown command '{other}'\n");
-            usage();
-            std::process::exit(2);
-        }
+    let result = match Cli::parse().cmd {
+        Cmd::Allow(a) => cli::allow(&a),
+        Cmd::Remove { key } => cli::remove(&key),
+        Cmd::List => cli::list(),
+        Cmd::Status => cli::status(),
+        Cmd::Install => service::install(),
+        Cmd::Uninstall => service::uninstall(),
+        Cmd::Daemon => daemon::run(),
+        Cmd::Probe => probe(),
+        Cmd::Hashes { path } => hashes(&path),
+        Cmd::Requirement => requirement(),
     };
 
     if let Err(e) = result {
         eprintln!("error: {e}");
         std::process::exit(1);
     }
-}
-
-fn usage() {
-    eprintln!(
-        "usage: amfi <command>\n\
-         \n\
-           allow <path>            allowlist a bundle's main executable or a Mach-O file\n\
-           allow --hash <cdhash>   allowlist a raw cdhash\n\
-           remove <name|path|hash> drop an allowlist entry\n\
-           list                    show allowlist entries\n\
-           status                  show policy state\n\
-           install                 install and start the policy daemon\n\
-           uninstall               stop the daemon and drop the policy\n\
-         \n\
-         allow, remove, install, uninstall need sudo. Diagnostics: probe, hashes <path>, requirement."
-    );
 }
 
 /// Read-only diagnostic: resolve the layout, attach amfid, report its state.
@@ -90,9 +62,8 @@ fn probe() -> Result<()> {
 }
 
 /// Diagnostic: print the cdhashes of a path.
-fn hashes(path: Option<&String>) -> Result<()> {
-    let path = path.ok_or_else(|| err::Error("usage: amfi hashes <path>".into()))?;
-    for h in codesign::cdhashes(&PathBuf::from(path))? {
+fn hashes(path: &std::path::Path) -> Result<()> {
+    for h in codesign::cdhashes(path)? {
         println!("{h}");
     }
     Ok(())

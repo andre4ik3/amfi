@@ -5,7 +5,74 @@ use crate::apply::apply;
 use crate::cf::{self, Val};
 use crate::err::Result;
 use crate::{bail, codesign, config, prefs, service, sys};
+use clap::{ArgGroup, Args, Parser, Subcommand};
 use std::path::{Path, PathBuf};
+
+#[derive(Parser)]
+#[command(
+    name = "amfi",
+    version,
+    about = "Allowlist ad-hoc signed binaries to carry Apple-private entitlements",
+    after_help = "allow, remove, install, uninstall need sudo."
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+pub enum Cmd {
+    /// Allowlist a bundle's main executable, a Mach-O file, a cdhash, or a rule
+    Allow(AllowArgs),
+    /// Drop an allowlist entry (by name, path, or cdhash)
+    Remove {
+        /// Name (as `list` shows it), path, or cdhash
+        key: String,
+    },
+    /// Show allowlist entries
+    List,
+    /// Show policy state
+    Status,
+    /// Install and start the policy daemon
+    Install,
+    /// Stop the daemon and drop the policy
+    Uninstall,
+    /// Run the reconciler (launchd invokes this)
+    #[command(hide = true)]
+    Daemon,
+    /// Diagnostic: resolve the layout, attach amfid, report its state
+    Probe,
+    /// Diagnostic: print the cdhashes of a path
+    Hashes {
+        /// A bundle or Mach-O file
+        path: PathBuf,
+    },
+    /// Diagnostic: print the stock and compiled requirement
+    Requirement,
+}
+
+/// One of `<path>`, `--hash`, `--requirement`, or `--team` picks the entry kind.
+#[derive(Args)]
+#[command(group = ArgGroup::new("mode").required(true).args(["path", "hash", "requirement", "team"]))]
+pub struct AllowArgs {
+    /// A bundle's main executable or a Mach-O file
+    path: Option<String>,
+    /// A raw 40-hex cdhash
+    #[arg(long, value_name = "CDHASH")]
+    hash: Option<String>,
+    /// A code-requirement clause
+    #[arg(long, value_name = "CLAUSE")]
+    requirement: Option<String>,
+    /// Name for a --requirement entry
+    #[arg(long)]
+    name: Option<String>,
+    /// A team identifier (with --identifier)
+    #[arg(long, requires = "identifier", value_name = "TEAMID")]
+    team: Option<String>,
+    /// A bundle identifier (with --team)
+    #[arg(long)]
+    identifier: Option<String>,
+}
 
 fn require_root(action: &str) -> Result<()> {
     if !sys::is_root() {
@@ -14,16 +81,11 @@ fn require_root(action: &str) -> Result<()> {
     Ok(())
 }
 
-const ALLOW_USAGE: &str = "usage: amfi allow <path>\n\
-    \x20            amfi allow --hash <cdhash>\n\
-    \x20            amfi allow --requirement '<code requirement clause>' [--name <name>]\n\
-    \x20            amfi allow --team <TEAMID> --identifier <bundle id>";
-
 /// `amfi allow …` — add an entry (a cdhash, a raw requirement clause, or a
 /// team/identifier rule) and make amfid adopt it.
-pub fn allow(args: &[String]) -> Result<()> {
+pub fn allow(a: &AllowArgs) -> Result<()> {
     require_root("allow")?;
-    let entry = build_entry(args)?;
+    let entry = build_entry(a)?;
     for clause in &entry.clauses {
         codesign::compiles(&format!("({clause})"))?; // reject a bad clause before writing
     }
@@ -49,55 +111,49 @@ pub fn allow(args: &[String]) -> Result<()> {
     }
 }
 
-fn build_entry(args: &[String]) -> Result<config::Entry> {
+fn build_entry(a: &AllowArgs) -> Result<config::Entry> {
     let now = Some(cf::now_unix());
-    match args.first().map(String::as_str) {
-        Some("--hash") => {
-            let hash = args.get(1).ok_or_else(|| err(ALLOW_USAGE))?.to_lowercase();
-            if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-                bail!("a cdhash is exactly 40 hex characters");
-            }
-            Ok(config::Entry {
-                clauses: vec![format!("cdhash H\"{hash}\"")],
-                name: hash,
-                kind: "hash".into(),
-                path: None,
-                resolved: None,
-                added: now,
-            })
+    // clap's required `mode` group guarantees exactly one of these is set.
+    if let Some(hash) = &a.hash {
+        let hash = hash.to_lowercase();
+        if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("a cdhash is exactly 40 hex characters");
         }
-        Some("--requirement") => {
-            let clause = args.get(1).ok_or_else(|| err(ALLOW_USAGE))?.to_string();
-            codesign::compiles(&format!("({clause})"))?;
-            let name = flag(args, "--name").map(str::to_string).unwrap_or_else(|| {
-                format!("requirement:{}", &clause.chars().take(24).collect::<String>())
-            });
-            Ok(config::Entry { clauses: vec![clause], name, kind: "requirement".into(), path: None, resolved: None, added: now })
-        }
-        Some("--team") => {
-            let team = args.get(1).ok_or_else(|| err(ALLOW_USAGE))?;
-            let identifier = flag(args, "--identifier").ok_or_else(|| err(ALLOW_USAGE))?;
-            let clause = format!(
-                "identifier \"{identifier}\" and anchor apple generic and certificate leaf[subject.OU] = \"{team}\""
-            );
-            Ok(config::Entry {
-                clauses: vec![clause],
-                name: identifier.to_string(),
-                kind: "team".into(),
-                path: None,
-                resolved: None,
-                added: now,
-            })
-        }
-        Some(p) if !p.starts_with('-') => describe(Path::new(p)),
-        _ => Err(err(ALLOW_USAGE)),
+        Ok(config::Entry {
+            clauses: vec![format!("cdhash H\"{hash}\"")],
+            name: hash,
+            kind: "hash".into(),
+            path: None,
+            resolved: None,
+            added: now,
+        })
+    } else if let Some(clause) = &a.requirement {
+        codesign::compiles(&format!("({clause})"))?;
+        let name = a.name.clone().unwrap_or_else(|| {
+            format!("requirement:{}", clause.chars().take(24).collect::<String>())
+        });
+        Ok(config::Entry { clauses: vec![clause.clone()], name, kind: "requirement".into(), path: None, resolved: None, added: now })
+    } else if let Some(team) = &a.team {
+        let identifier = a.identifier.as_deref().expect("clap: --team requires --identifier");
+        let clause = format!(
+            "identifier \"{identifier}\" and anchor apple generic and certificate leaf[subject.OU] = \"{team}\""
+        );
+        Ok(config::Entry {
+            clauses: vec![clause],
+            name: identifier.to_string(),
+            kind: "team".into(),
+            path: None,
+            resolved: None,
+            added: now,
+        })
+    } else {
+        describe(Path::new(a.path.as_deref().expect("clap: a mode is required")))
     }
 }
 
 /// `amfi remove <name | path | cdhash>`
-pub fn remove(args: &[String]) -> Result<()> {
+pub fn remove(key: &str) -> Result<()> {
     require_root("remove")?;
-    let key = args.first().ok_or_else(|| err("usage: amfi remove <name | path | cdhash>"))?;
     match config::remove(key)? {
         None => bail!("no amfi entry matches {key:?}"),
         Some(name) => {
@@ -220,10 +276,6 @@ fn bundle_id(bundle: &Path) -> Option<String> {
     None
 }
 
-fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
-}
-
 fn sysctl_int(name: &str) -> Option<i32> {
     use std::ffi::c_void;
     let mut v: i32 = 0;
@@ -241,8 +293,4 @@ fn yesno(b: bool) -> &'static str {
     } else {
         "no"
     }
-}
-
-fn err(s: &str) -> crate::err::Error {
-    crate::err::Error(s.to_string())
 }

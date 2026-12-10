@@ -17,6 +17,7 @@ path = "src/main.rs"
 # these — not in any dependency. Three code-signing symbols these crates do not
 # bind are still declared by hand in src/codesign.rs.
 [dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
 core-foundation = "0.10.1"
 core-foundation-sys = "0.8.7"
 libc = "0.2.191"
