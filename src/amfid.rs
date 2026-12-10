@@ -223,7 +223,7 @@ impl Drop for Amfid {
 /// both starts it and makes it build the singleton.
 fn poke_amfid() {
     if let Ok(exe) = std::env::current_exe() {
-        let _ = Command::new(exe).arg("--nop").status();
+        let _ = Command::new(exe).arg("nop").status();
     }
 }
 
@@ -257,7 +257,10 @@ pub fn restart() -> Result<()> {
     let status = Command::new("/bin/launchctl")
         .args(["kickstart", "-k", "system/com.apple.MobileFileIntegrity"])
         .status();
-    ensure!(matches!(status, Ok(s) if s.success()), "cannot restart amfid via launchctl");
+    ensure!(
+        matches!(status, Ok(s) if s.success()),
+        "cannot restart amfid via launchctl"
+    );
     for _ in 0..100 {
         match find_amfid() {
             Some(pid) if Some(pid) != old => return Ok(()),
@@ -267,6 +270,9 @@ pub fn restart() -> Result<()> {
     // A fresh pid never appeared; amfid may simply be slow to be re-spawned
     // on demand. Nudge it and accept whatever is running.
     poke_amfid();
-    ensure!(find_amfid().is_some(), "amfid did not come back after restart");
+    ensure!(
+        find_amfid().is_some(),
+        "amfid did not come back after restart"
+    );
     Ok(())
 }

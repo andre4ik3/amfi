@@ -46,8 +46,8 @@ path:
   in which allowed programs are refused. Launch it again.
 - **It started before the daemon, at boot.** The policy is applied once the daemon runs. Check the
   log's timestamps.
-- **The daemon isn't running.** `amfi status` says `daemon not installed`; run `sudo amfi install`
-  or reinstall the package.
+- **The daemon isn't running.** `amfi status` says `daemon not installed`; reinstall the package
+  (or, on nix-darwin, check `services.amfi.enable`).
 - **It's a drop-in that's being skipped.** Check the log for `skipping`.
 
 For Miri and Midori specifically, see their troubleshooting pages:

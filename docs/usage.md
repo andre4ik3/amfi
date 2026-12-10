@@ -9,14 +9,12 @@
 | [`amfi remove <key>`](#remove) | Removes one of amfi's entries | yes |
 | [`amfi list`](#list) | Shows every entry and drop-in file | no |
 | [`amfi status`](#status) | Shows the policy's state | no (more with) |
-| [`amfi install`](#install-and-uninstall) | Installs and starts the daemon | yes |
-| [`amfi uninstall`](#install-and-uninstall) | Stops the daemon and drops the policy | yes |
 | [`amfi hashes <path>`](#diagnostics) | Prints a path's cdhashes | no |
 | [`amfi requirement`](#diagnostics) | Prints the stock requirement and a sample compiled one | no |
 | [`amfi probe`](#diagnostics) | Prints `amfid`'s internal state | yes |
 
-`amfi`, `amfi help`, `-h` and `--help` print a short usage summary. A command that fails prints
-`error: …` and exits with status 1; an unknown command exits with status 2.
+`amfi help`, `-h` and `--help` print usage, and `amfi help <command>` details one. A command that
+fails prints `error: …` and exits 1; a usage error (missing or unknown command, bad flags) exits 2.
 
 The commands that change the policy (`allow`, `remove`) apply it before they return. When they
 succeed, `amfid` has already adopted the new requirement, so the program can be launched right
@@ -171,16 +169,6 @@ As root it also attaches to `amfid` and adds:
 | `amfid honouring policy` | `yes` when `amfid` reads the preference file (the gate amfi sets) |
 | `unsafe dynamic linking` | `amfid`'s `AllowUnsafeDynamicLinking`, which amfi always sets off. `ON (unsafe!)` would unrestrict every process on the Mac |
 | `policy live` | `yes` when the gate is set, unsafe linking is off, `amfid` holds a requirement, and amfi owns the preference file |
-
-## install and uninstall
-
-```sh
-sudo amfi install
-sudo amfi uninstall
-```
-
-[Installing](install.md#from-source) and [Removing](install.md#removing) cover both. Both refuse
-to touch Apple's preference file if another tool manages it.
 
 ## Diagnostics
 

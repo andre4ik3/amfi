@@ -4,7 +4,7 @@ use crate::amfid::Layout;
 use crate::apply::apply;
 use crate::cf::{self, Val};
 use crate::err::Result;
-use crate::{bail, codesign, config, prefs, service, sys};
+use crate::{bail, codesign, config, prefs, sys};
 use clap::{ArgGroup, Args, Parser, Subcommand};
 use std::path::{Path, PathBuf};
 
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
     name = "amfi",
     version,
     about = "Allowlist ad-hoc signed binaries to carry Apple-private entitlements",
-    after_help = "allow, remove, install, uninstall need sudo."
+    after_help = "allow and remove need sudo. The daemon is installed by the package or nix-darwin."
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -33,13 +33,12 @@ pub enum Cmd {
     List,
     /// Show policy state
     Status,
-    /// Install and start the policy daemon
-    Install,
-    /// Stop the daemon and drop the policy
-    Uninstall,
     /// Run the reconciler (launchd invokes this)
     #[command(hide = true)]
     Daemon,
+    /// Do nothing (amfi runs itself with this to make amfid validate it)
+    #[command(hide = true)]
+    Nop,
     /// Diagnostic: resolve the layout, attach amfid, report its state
     Probe,
     /// Diagnostic: print the cdhashes of a path
@@ -130,11 +129,24 @@ fn build_entry(a: &AllowArgs) -> Result<config::Entry> {
     } else if let Some(clause) = &a.requirement {
         codesign::compiles(&format!("({clause})"))?;
         let name = a.name.clone().unwrap_or_else(|| {
-            format!("requirement:{}", clause.chars().take(24).collect::<String>())
+            format!(
+                "requirement:{}",
+                clause.chars().take(24).collect::<String>()
+            )
         });
-        Ok(config::Entry { clauses: vec![clause.clone()], name, kind: "requirement".into(), path: None, resolved: None, added: now })
+        Ok(config::Entry {
+            clauses: vec![clause.clone()],
+            name,
+            kind: "requirement".into(),
+            path: None,
+            resolved: None,
+            added: now,
+        })
     } else if let Some(team) = &a.team {
-        let identifier = a.identifier.as_deref().expect("clap: --team requires --identifier");
+        let identifier = a
+            .identifier
+            .as_deref()
+            .expect("clap: --team requires --identifier");
         let clause = format!(
             "identifier \"{identifier}\" and anchor apple generic and certificate leaf[subject.OU] = \"{team}\""
         );
@@ -147,7 +159,9 @@ fn build_entry(a: &AllowArgs) -> Result<config::Entry> {
             added: now,
         })
     } else {
-        describe(Path::new(a.path.as_deref().expect("clap: a mode is required")))
+        describe(Path::new(
+            a.path.as_deref().expect("clap: a mode is required"),
+        ))
     }
 }
 
@@ -193,7 +207,10 @@ pub fn list() -> Result<()> {
 /// `amfi status`
 pub fn status() -> Result<()> {
     let enforcement = sysctl_int("vm.cs_system_enforcement");
-    println!("code-signing enforcement      {}", yesno(enforcement == Some(1)));
+    println!(
+        "code-signing enforcement      {}",
+        yesno(enforcement == Some(1))
+    );
 
     let owner = prefs::owner()?;
     println!(
@@ -205,7 +222,11 @@ pub fn status() -> Result<()> {
         }
     );
 
-    let daemon = if service::loaded() { "running" } else { "not installed" };
+    let daemon = if daemon_loaded() {
+        "running"
+    } else {
+        "not installed"
+    };
     println!("daemon                        {daemon}");
 
     let own = config::load_own().len();
@@ -222,7 +243,10 @@ pub fn status() -> Result<()> {
         let live = gate && unsafe_off && has_policy && owner.as_deref() == Some(prefs::MANAGED_BY);
         println!("amfid pid                     {}", amfid.pid());
         println!("amfid honouring policy        {}", yesno(gate));
-        println!("unsafe dynamic linking        {}", if unsafe_off { "off" } else { "ON (unsafe!)" });
+        println!(
+            "unsafe dynamic linking        {}",
+            if unsafe_off { "off" } else { "ON (unsafe!)" }
+        );
         println!("\npolicy live                   {}", yesno(live));
     } else {
         println!("\n(run as root to read amfid's live state)");
@@ -239,7 +263,11 @@ fn describe(path: &Path) -> Result<config::Entry> {
     let is_bundle = resolved.is_dir();
     let clauses = codesign::cdhash_clauses(&resolved)?;
     let name = bundle_id(&resolved)
-        .or_else(|| resolved.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .or_else(|| {
+            resolved
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+        })
         .unwrap_or_else(|| resolved.display().to_string());
     Ok(config::Entry {
         name,
@@ -276,13 +304,34 @@ fn bundle_id(bundle: &Path) -> Option<String> {
     None
 }
 
+/// The launchd label of the policy daemon, which the `.pkg` or the nix-darwin
+/// module installs — the tool no longer manages the job itself.
+const DAEMON_LABEL: &str = "dev.andre4ik3.amfi";
+
+/// Whether the policy daemon is loaded in launchd.
+fn daemon_loaded() -> bool {
+    std::process::Command::new("/bin/launchctl")
+        .args(["print", &format!("system/{DAEMON_LABEL}")])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
 fn sysctl_int(name: &str) -> Option<i32> {
     use std::ffi::c_void;
     let mut v: i32 = 0;
     let mut len = std::mem::size_of::<i32>();
     let c = sys::cstr(name);
     let rc = unsafe {
-        sys::sysctlbyname(c.as_ptr(), &mut v as *mut i32 as *mut c_void, &mut len, std::ptr::null_mut(), 0)
+        sys::sysctlbyname(
+            c.as_ptr(),
+            &mut v as *mut i32 as *mut c_void,
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
     };
     (rc == 0).then_some(v)
 }

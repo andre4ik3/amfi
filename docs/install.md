@@ -47,19 +47,30 @@ The package is unsigned unless it was built with `PRODUCTSIGN_ID` set.
 
 ## From source
 
-You need a Rust toolchain (`nix develop` in the repo gives you one), then:
+You need a Rust toolchain (`nix develop` in the repo gives you one), then build and install the
+package:
 
 ```sh
-cargo build --release
-sudo ./target/release/amfi install
+make pkg
+sudo installer -pkg build/pkg/amfi-*.pkg -target /
 ```
 
-`make install` does both. With Nix, `nix build` and then `sudo ./result/bin/amfi install`.
+The tool does not install itself: the package (or the nix-darwin module) places
+`/usr/local/bin/amfi` and the LaunchDaemon, and the daemon creates `/Library/AMFI/Exceptions` when
+it starts. If another tool already manages Apple's preference file
+(`/Library/Preferences/com.apple.security.coderequirements.plist`), the daemon refuses to touch it;
+remove that tool first.
 
-`amfi install` copies the binary it was run from to `/usr/local/bin/amfi` (as root:wheel, mode
-755), writes the LaunchDaemon and loads it. The daemon creates `/Library/AMFI/Exceptions` when it
-starts. `install` refuses if another tool already manages Apple's preference file
-(`/Library/Preferences/com.apple.security.coderequirements.plist`); remove that tool first.
+## With nix-darwin
+
+Add this flake's `darwinModules.amfi` and enable it:
+
+```nix
+services.amfi.enable = true;
+```
+
+The module installs the daemon and writes the exceptions from `services.amfi.requirements` and
+`services.amfi.paths`.
 
 ## Checking it
 
@@ -82,22 +93,24 @@ allowlist                     2 amfi entries, 1 drop-in files, 3 clauses
 ## Updating
 
 Install the new version the same way. Your entries in `/Library/AMFI/Exceptions` stay as they are.
-
-- `amfi install` replaces the binary, rewrites the LaunchDaemon plist, and unloads and reloads the
-  job, so a changed plist takes effect.
-- The package replaces both files and restarts the running daemon (`launchctl kickstart -k`), which
-  runs the new binary but keeps the job definition launchd already loaded. If a new version changes
-  the LaunchDaemon plist, run `sudo amfi install` afterwards, or restart the Mac.
+The package replaces the binary and the LaunchDaemon plist and restarts the running daemon
+(`launchctl kickstart -k`), which keeps the job definition launchd already loaded; if a new version
+changes the LaunchDaemon plist, restart the Mac so the new definition loads. On nix-darwin, a
+rebuild handles both.
 
 ## Removing
 
+The tool has no uninstall command. Stop and remove the daemon and the policy by hand (or, on
+nix-darwin, set `services.amfi.enable = false` and rebuild):
+
 ```sh
-sudo amfi uninstall
+sudo launchctl bootout system/dev.andre4ik3.amfi
+sudo rm /Library/LaunchDaemons/dev.andre4ik3.amfi.plist
+sudo rm /Library/Preferences/com.apple.security.coderequirements.plist
 ```
 
-This stops the daemon, deletes its LaunchDaemon plist and deletes Apple's preference file. It
-leaves `/usr/local/bin/amfi`, `/Library/AMFI/Exceptions` and the log, so reinstalling picks up the
-same entries. To remove those too:
+This leaves `/usr/local/bin/amfi`, `/Library/AMFI/Exceptions` and the log, so reinstalling picks up
+the same entries. To remove those too:
 
 ```sh
 sudo rm /usr/local/bin/amfi /Library/Logs/dev.andre4ik3.amfi.log

@@ -18,8 +18,9 @@ The documentation is an mdBook in [`docs/`](docs/index.md): `./docs.sh` serves i
 
 ```sh
 make pkg && sudo installer -pkg build/pkg/amfi-*.pkg -target /   # the package
-cargo build --release && sudo ./target/release/amfi install       # or from source
 ```
+
+On nix-darwin, enable `services.amfi` from the flake's module instead of the package.
 
 ## Use
 
@@ -29,8 +30,10 @@ sudo amfi allow --hash <cdhash>        # a raw cdhash
 amfi list
 sudo amfi remove com.example.myapp     # by name (as list shows it), path, or cdhash
 sudo amfi status
-sudo amfi uninstall
 ```
+
+Uninstall by removing the package's files (or disabling `services.amfi`); see
+[Removing](docs/install.md#removing).
 
 Other packages can allow their own code by installing a plist with a `Requirements` array into
 `/Library/AMFI/Exceptions/`; see [Drop-in files](docs/drop-ins.md).

@@ -56,16 +56,6 @@ pub fn write(requirement: &str) -> Result<()> {
     util::write_atomic(Path::new(PREFS_PATH), &xml, 0o644)
 }
 
-/// Remove the preference file if we own it (or it is absent).
-pub fn remove() -> Result<()> {
-    ensure_ours_or_absent()?;
-    match fs::remove_file(PREFS_PATH) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e.into()),
-    }
-}
-
 /// Touch the file so launchd's watch pokes amfid to reload it.
 pub fn trigger_reload() -> Result<()> {
     let c = cstr(PREFS_PATH);

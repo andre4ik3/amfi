@@ -50,10 +50,6 @@ impl Val {
     pub fn dict<const N: usize>(pairs: [(&str, Val); N]) -> Val {
         Val::Dict(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     }
-    /// Build an `Arr` from anything iterable of `Val`.
-    pub fn arr(items: impl IntoIterator<Item = Val>) -> Val {
-        Val::Arr(items.into_iter().collect())
-    }
 
     pub fn as_str(&self) -> Option<&str> {
         match self {

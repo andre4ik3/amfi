@@ -9,7 +9,6 @@ mod config;
 mod daemon;
 mod err;
 mod prefs;
-mod service;
 mod sys;
 mod util;
 
@@ -18,24 +17,18 @@ use cli::{Cli, Cmd};
 use err::Result;
 
 fn main() {
-    // The amfid poke: validating this ad-hoc signed binary starts amfid and
-    // makes it build its singleton. Must stay first, do nothing else, and
-    // bypass clap (which would reject the bare `--nop`).
-    if std::env::args().nth(1).as_deref() == Some("--nop") {
-        return;
-    }
-
     let result = match Cli::parse().cmd {
         Cmd::Allow(a) => cli::allow(&a),
         Cmd::Remove { key } => cli::remove(&key),
         Cmd::List => cli::list(),
         Cmd::Status => cli::status(),
-        Cmd::Install => service::install(),
-        Cmd::Uninstall => service::uninstall(),
         Cmd::Daemon => daemon::run(),
         Cmd::Probe => probe(),
         Cmd::Hashes { path } => hashes(&path),
         Cmd::Requirement => requirement(),
+        // The poke: amfi runs itself with this so the kernel validates its
+        // ad-hoc signature, which starts amfid and builds its singleton.
+        Cmd::Nop => Ok(()),
     };
 
     if let Err(e) = result {

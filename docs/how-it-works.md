@@ -50,7 +50,7 @@ To find it, amfi:
 If any step fails, amfi stops with `this macOS build is not supported (amfid layout changed)`
 rather than writing anywhere. The write is one byte, read back afterwards to confirm it took.
 
-If `amfid` isn't running, amfi starts it by running its own binary with the hidden `--nop`
+If `amfid` isn't running, amfi starts it by running its own binary with the hidden `nop`
 argument: checking an ad-hoc signature makes the kernel ask `amfid`, which launches it. If that's
 not enough, it asks launchd (`launchctl kickstart system/com.apple.MobileFileIntegrity`).
 

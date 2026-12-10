@@ -67,8 +67,8 @@ A package installer runs as root, so any package you install can add a drop-in f
 - It doesn't let unsigned or tampered code run: `amfi allow` refuses a path whose signature
   doesn't check out.
 - It doesn't stop programs already running. Removing an entry affects later launches, though
-  `amfid` may keep verdicts it has cached. After `amfi uninstall`, `amfid` keeps the policy it
-  already adopted until it exits.
+  `amfid` may keep verdicts it has cached. After the policy file is removed, `amfid` keeps the
+  policy it already adopted until it exits.
 - Its stale entries don't expire. A rebuilt program replaces its own entry when you allow it again
   by path, but entries added by hash stay until you remove them.
 

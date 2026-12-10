@@ -14,15 +14,13 @@ cargo build --release     # target/release/amfi
 Or `nix build` (the flake's package, `result/bin/amfi`). The flake builds for `aarch64-darwin`
 only, and the code assumes arm64: it decodes arm64 instructions to find `amfid`'s singleton.
 
-The linker ad-hoc signs the binary, which is all amfi needs: it runs itself (`amfi --nop`) to
+The linker ad-hoc signs the binary, which is all amfi needs: it runs itself (`amfi nop`) to
 make the kernel ask `amfid` about an ad-hoc signature, which starts `amfid` when it isn't running.
 No separate `codesign` step is needed.
 
 | `make` target | Runs |
 | --- | --- |
 | `build` (default) | `cargo build --release` |
-| `install` | builds, then `sudo ./target/release/amfi install` |
-| `uninstall` | `sudo ./target/release/amfi uninstall` |
 | `status` | `./target/release/amfi status` |
 | `check` | `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` |
 | `fmt` | `cargo fmt` |
@@ -32,20 +30,18 @@ No separate `codesign` step is needed.
 
 | File | What's in it |
 | --- | --- |
-| `src/main.rs` | Command dispatch, usage, and the `probe`, `hashes` and `requirement` diagnostics |
-| `src/cli.rs` | `allow`, `remove`, `list`, `status` |
+| `src/main.rs` | Command dispatch and the `probe`, `hashes` and `requirement` diagnostics |
+| `src/cli.rs` | The clap argument surface; `allow`, `remove`, `list`, `status` |
 | `src/config.rs` | The drop-in directory: reading every file's clauses, amfi's own `amfi.plist`, the ownership check, the one-time migration from the old preference domain |
 | `src/apply.rs` | Reconciling: compile, write the preference file, make `amfid` adopt it, restart `amfid` if needed |
 | `src/amfid.rs` | Finding `amfid`'s `AMFIRequirementsManager` and reading and writing its fields |
 | `src/codesign.rs` | Security framework calls: cdhashes of a path, the stock requirement, compiling requirements |
 | `src/prefs.rs` | Apple's preference file and its `ManagedBy` ownership |
 | `src/daemon.rs` | The `kevent()` loop |
-| `src/service.rs` | `install` and `uninstall`, and the LaunchDaemon plist |
 | `src/cf.rs` | CoreFoundation property lists and preferences, dates |
-| `src/sys.rs` | Raw FFI declarations; `find_amfid` |
+| `src/sys.rs` | libSystem/mach/objc glue over the binding crates; `find_amfid` |
 | `src/util.rs` | Atomic root-owned file writes |
 | `src/err.rs` | The string error type and the `bail!`/`ensure!` macros |
-| `build.rs` | Links CoreFoundation, Security and libobjc. AppleMobileFileIntegrity is private and loaded at run time. |
 
 [How it works](how-it-works.md) describes what these do together.
 
@@ -57,7 +53,7 @@ change on your own Mac (it replaces the installed amfi):
 ```sh
 cargo build --release
 sudo ./target/release/amfi probe          # can it find and read amfid's fields?
-sudo ./target/release/amfi install        # replace /usr/local/bin/amfi and reload the daemon
+make pkg && sudo installer -pkg build/pkg/amfi-*.pkg -target /   # replace the installed amfi
 sudo amfi status                          # policy live: yes
 tail /Library/Logs/dev.andre4ik3.amfi.log
 ```
@@ -96,8 +92,8 @@ The package's scripts are in `pkg/scripts`:
 - `postinstall` restarts the daemon if launchd has it loaded (`launchctl kickstart -k`), and
   bootstraps it if not.
 
-`pkg/dev.andre4ik3.amfi.plist` is the LaunchDaemon the package installs. It has to match what
-`write_job` in `src/service.rs` writes for `amfi install`; change both together.
+`pkg/dev.andre4ik3.amfi.plist` is the LaunchDaemon the package installs; the nix-darwin module
+(`module.nix`) declares an equivalent `launchd.daemons.amfi`. Keep the two in sync.
 
 `Miri.pkg` bundles `build/pkg/amfi-component.pkg`, scripts included, so build it here before
 building the installer; see [Building Miri.pkg](installer:building.md).
