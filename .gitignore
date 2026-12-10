@@ -2,3 +2,5 @@
 /result
 /build
 book/
+pkg/PlugIns/SIPCheck.bundle/
+!pkg/PlugIns/SIPCheck.bundle/Contents/Info.plist

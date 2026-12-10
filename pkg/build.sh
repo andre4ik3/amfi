@@ -25,7 +25,22 @@ pkgbuild --root "$ROOT" --scripts pkg/scripts \
     --identifier dev.andre4ik3.amfi --version "$VERSION" \
     --install-location / --ownership recommended "$OUT/amfi-component.pkg"
 
-productbuild --distribution pkg/distribution.xml --package-path "$OUT" "$OUT/amfi-$VERSION.pkg"
+# SIP check plugin
+bundle="pkg/PlugIns/SIPCheck.bundle"
+mkdir -p "$bundle/Contents/MacOS"
+xcrun clang -fobjc-arc -bundle \
+  -framework AppKit -framework InstallerPlugins \
+  "pkg/SIPCheck/Pane.m" "pkg/SIPCheck/Section.m" "pkg/SIPCheck/CSR.m" -o "$bundle/Contents/MacOS/SIPCheck"
+
+codesign --force --sign - "$bundle"
+codesign --verify --strict "$bundle"
+
+productbuild \
+  --distribution pkg/distribution.xml \
+  --resources pkg/Resources \
+  --plugins pkg/PlugIns \
+  --package-path "$OUT" \
+  "$OUT/amfi-$VERSION.pkg"
 
 if [ -n "${PRODUCTSIGN_ID:-}" ]; then
     productsign --sign "$PRODUCTSIGN_ID" "$OUT/amfi-$VERSION.pkg" "$OUT/amfi-$VERSION-signed.pkg"

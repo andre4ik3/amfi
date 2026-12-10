@@ -4,7 +4,7 @@ build:
 	cargo build --release
 
 pkg:
-	./scripts/build-pkg.sh
+	./pkg/build.sh
 
 status:
 	./target/release/amfi status

@@ -28,7 +28,8 @@ things:
 
 ## Requirements
 
-Of course, it needs at the very least SIP debugging restrictions disabled:
+Of course, it needs at the very least [System Integrity Protection][SIP]
+debugging restrictions disabled:
 
 ```
 csrutil enable --without debug
@@ -43,6 +44,9 @@ notably:
 - iOS apps (they are FairPlay-encrypted)
 - Apple Pay (it will still work from a paired iPhone/Watch)
 - Web DRM in Safari (Netflix in 4K) <!-- TODO: fact check status? -->
+
+To learn more about enabling/disabling System Integrity Protection
+restrictions, consult [Apple's developer documentation][SIP].
 
 ## Installation
 
@@ -86,5 +90,6 @@ There is also a Nix-Darwin module, that you can include and use like this:
 
 [amfi-allow]: https://github.com/Lakr233/amfi-allow
 [code requirements]: https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/RequirementLang/RequirementLang.html
+[SIP]: https://developer.apple.com/documentation/security/disabling-and-enabling-system-integrity-protection
 [Unlicense]: https://unlicense.org/
 [^1]: `/Library/Preferences/com.apple.security.coderequirements.plist`
