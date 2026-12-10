@@ -7,7 +7,12 @@
 
 // The ObjC wrappers keep the runtime's own C names, so callers read like the
 // runtime API they shadow.
-#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, clippy::upper_case_acronyms)]
+#![allow(
+    non_camel_case_types,
+    non_snake_case,
+    non_upper_case_globals,
+    clippy::upper_case_acronyms
+)]
 
 use objc_sys::{objc_class, objc_ivar, objc_method, objc_selector};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -29,8 +34,8 @@ pub type IMP = *const c_void;
 // and `kevent(..)` (call) each resolve.
 pub use libc::{
     close, dlopen, kevent, kevent as KEvent, kqueue, open, pid_t, sysctlbyname, utimes,
-    EVFILT_PROC, EVFILT_VNODE, EV_ADD, EV_CLEAR, EV_ENABLE, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND,
-    NOTE_EXIT, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY, RTLD_NOW,
+    EVFILT_PROC, EVFILT_VNODE, EV_ADD, EV_CLEAR, EV_ENABLE, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXIT,
+    NOTE_EXTEND, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY, RTLD_NOW,
 };
 pub use mach2::kern_return::{kern_return_t, KERN_SUCCESS};
 pub use mach2::mach_port::mach_port_deallocate;

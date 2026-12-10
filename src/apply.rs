@@ -44,13 +44,19 @@ fn reconcile(layout: &Layout, may_restart: bool) -> Result<Applied> {
 
     // A fresh amfid (just booted or restarted) adopts directly.
     if let Some(pid) = try_adopt(layout, Duration::from_secs(3))? {
-        return Ok(Applied { amfid_pid: pid, clause_count: clauses.len() });
+        return Ok(Applied {
+            amfid_pid: pid,
+            clause_count: clauses.len(),
+        });
     }
     // Stuck: restart amfid so a fresh instance reads the new policy.
     if may_restart {
         amfid::restart()?;
         if let Some(pid) = try_adopt(layout, Duration::from_secs(10))? {
-            return Ok(Applied { amfid_pid: pid, clause_count: clauses.len() });
+            return Ok(Applied {
+                amfid_pid: pid,
+                clause_count: clauses.len(),
+            });
         }
     }
     bail!("amfid did not adopt the policy");
@@ -64,8 +70,12 @@ fn try_adopt(layout: &Layout, timeout: Duration) -> Result<Option<i32>> {
     // vanishes while we are attaching or reading it, that is not a failure: a
     // fresh instance is coming and the caller re-attaches. Treat every amfid
     // read error here as "not adopted yet" (None) rather than surfacing it.
-    let Ok(amfid) = Amfid::attach(layout) else { return Ok(None) };
-    let Ok(before) = amfid.restricted_requirement(layout) else { return Ok(None) };
+    let Ok(amfid) = Amfid::attach(layout) else {
+        return Ok(None);
+    };
+    let Ok(before) = amfid.restricted_requirement(layout) else {
+        return Ok(None);
+    };
     if amfid.set_gate(layout, 1).is_err() {
         return Ok(None);
     }

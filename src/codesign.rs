@@ -5,9 +5,9 @@
 //! crate; three symbols it does not bind (signing-info extraction and the
 //! requirement-to-string call) are declared below.
 
+use crate::ensure;
 use crate::err::Result;
 use crate::sys::{cstr, dlopen, id, msg_send0, objc_getClass, sel_registerName, RTLD_NOW};
-use crate::ensure;
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, TCFType};
 use core_foundation::data::{CFData, CFDataRef};
@@ -54,23 +54,38 @@ fn err(msg: String) -> crate::err::Error {
 pub fn cdhashes(path: &Path) -> Result<Vec<String>> {
     let url = CFURL::from_path(path, path.is_dir())
         .ok_or_else(|| err(format!("cannot form a URL for {}", path.display())))?;
-    let code = SecStaticCode::from_path(&url, Flags::NONE)
-        .map_err(|e| err(format!("{}: not signed code ({})", path.display(), e.code())))?;
+    let code = SecStaticCode::from_path(&url, Flags::NONE).map_err(|e| {
+        err(format!(
+            "{}: not signed code ({})",
+            path.display(),
+            e.code()
+        ))
+    })?;
 
     // A null requirement just proves the signature is valid and untampered.
-    let st = unsafe { SecStaticCodeCheckValidity(code.as_concrete_TypeRef(), 0, std::ptr::null_mut()) };
-    ensure!(st == 0, "{}: signature invalid or unsigned ({st})", path.display());
+    let st =
+        unsafe { SecStaticCodeCheckValidity(code.as_concrete_TypeRef(), 0, std::ptr::null_mut()) };
+    ensure!(
+        st == 0,
+        "{}: signature invalid or unsigned ({st})",
+        path.display()
+    );
 
     let mut info_ref: CFDictionaryRef = std::ptr::null();
     let st = unsafe {
-        SecCodeCopySigningInformation(code.as_concrete_TypeRef(), SIGNING_INFORMATION, &mut info_ref)
+        SecCodeCopySigningInformation(
+            code.as_concrete_TypeRef(),
+            SIGNING_INFORMATION,
+            &mut info_ref,
+        )
     };
     ensure!(
         st == 0 && !info_ref.is_null(),
         "{}: cannot read signing information ({st})",
         path.display()
     );
-    let info: CFDictionary<CFType, CFType> = unsafe { CFDictionary::wrap_under_create_rule(info_ref) };
+    let info: CFDictionary<CFType, CFType> =
+        unsafe { CFDictionary::wrap_under_create_rule(info_ref) };
 
     let key = unsafe { CFString::wrap_under_get_rule(kSecCodeInfoCdHashes) }.as_CFType();
     let mut out = Vec::new();
@@ -106,15 +121,20 @@ pub fn stock_requirement() -> Result<String> {
         ensure!(!cls.is_null(), "AMFIRequirementsManager not found");
         let mgr = msg_send0(cls as id, sel_registerName(cstr("sharedManager").as_ptr()));
         ensure!(!mgr.is_null(), "sharedManager returned nil");
-        let req = msg_send0(mgr, sel_registerName(cstr("restrictedRequirement").as_ptr()))
-            as SecRequirementRef;
+        let req = msg_send0(
+            mgr,
+            sel_registerName(cstr("restrictedRequirement").as_ptr()),
+        ) as SecRequirementRef;
         ensure!(
             !req.is_null(),
             "no stock restricted requirement — unsupported macOS build"
         );
         let mut s: CFStringRef = std::ptr::null();
         let st = SecRequirementCopyString(req, 0, &mut s);
-        ensure!(st == 0 && !s.is_null(), "cannot read stock requirement ({st})");
+        ensure!(
+            st == 0 && !s.is_null(),
+            "cannot read stock requirement ({st})"
+        );
         Ok(CFString::wrap_under_create_rule(s).to_string())
     }
 }
@@ -146,10 +166,18 @@ pub fn compile_requirement(stock: &str, clauses: &[String]) -> Result<String> {
 pub fn compiles(requirement: &str) -> Result<()> {
     SecRequirement::from_str(requirement)
         .map(|_| ())
-        .map_err(|e| err(format!("requirement clause does not compile ({})", e.code())))
+        .map_err(|e| {
+            err(format!(
+                "requirement clause does not compile ({})",
+                e.code()
+            ))
+        })
 }
 
 /// The cdhash clauses for a signed path (bundle main executable or Mach-O file).
 pub fn cdhash_clauses(path: &std::path::Path) -> Result<Vec<String>> {
-    Ok(cdhashes(path)?.iter().map(|h| format!("cdhash H\"{h}\"")).collect())
+    Ok(cdhashes(path)?
+        .iter()
+        .map(|h| format!("cdhash H\"{h}\""))
+        .collect())
 }

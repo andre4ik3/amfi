@@ -17,9 +17,9 @@ pub fn run() -> Result<()> {
     let layout = Layout::resolve()?;
     config::ensure_dir()?;
     config::migrate(); // carry old-store entries forward before the first apply
-    // Remember the requirement and amfid we last applied, to skip no-op events
-    // (a vnode watch on a cfprefsd-managed file fires spuriously) without
-    // churning amfid.
+                       // Remember the requirement and amfid we last applied, to skip no-op events
+                       // (a vnode watch on a cfprefsd-managed file fires spuriously) without
+                       // churning amfid.
     let mut last_req: Option<String> = None;
     let mut last_pid: i32 = -1;
     reconcile(&layout, true, &mut last_req, &mut last_pid);
@@ -97,12 +97,19 @@ fn reconcile(layout: &Layout, restart: bool, last_req: &mut Option<String>, last
     if last_req.as_ref() == Some(&req) && find_amfid() == Some(*last_pid) {
         return; // amfid already holds the current policy
     }
-    let result = if restart { apply::apply(layout) } else { apply::reassert(layout) };
+    let result = if restart {
+        apply::apply(layout)
+    } else {
+        apply::reassert(layout)
+    };
     match result {
         Ok(a) => {
             *last_req = Some(req);
             *last_pid = a.amfid_pid;
-            log(&format!("policy applied: {} clauses, amfid pid {}", a.clause_count, a.amfid_pid));
+            log(&format!(
+                "policy applied: {} clauses, amfid pid {}",
+                a.clause_count, a.amfid_pid
+            ));
         }
         Err(e) => log(&format!("apply failed: {e}")),
     }

@@ -43,7 +43,10 @@ pub fn all_clauses() -> Vec<String> {
             continue;
         }
         if !secure_file(&path) {
-            eprintln!("amfi: skipping entry file not owned by root or writable by others: {}", path.display());
+            eprintln!(
+                "amfi: skipping entry file not owned by root or writable by others: {}",
+                path.display()
+            );
             continue;
         }
         out.extend(requirements_in(&path));
@@ -67,7 +70,11 @@ pub fn load_own() -> Vec<Entry> {
             let clauses = d
                 .get("Clauses")
                 .and_then(Val::as_arr)
-                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default();
             Some(Entry {
                 name,
@@ -99,7 +106,10 @@ pub fn third_party() -> Vec<(String, Vec<String>)> {
         if path.extension().and_then(|s| s.to_str()) != Some("plist") || path == Path::new(OWN) {
             continue;
         }
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let clauses = requirements_in(&path);
         if !clauses.is_empty() {
             out.push((name, clauses));
@@ -113,7 +123,9 @@ pub fn third_party() -> Vec<(String, Vec<String>)> {
 /// the same path (so re-allowing a rebuilt bundle refreshes in place).
 pub fn upsert(entry: Entry) -> Result<()> {
     let mut entries = load_own();
-    entries.retain(|e| e.name != entry.name && !(entry.resolved.is_some() && e.resolved == entry.resolved));
+    entries.retain(|e| {
+        e.name != entry.name && !(entry.resolved.is_some() && e.resolved == entry.resolved)
+    });
     entries.push(entry);
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     save_own(&entries)
@@ -158,7 +170,10 @@ fn save_own(entries: &[Entry]) -> Result<()> {
             requirements.push(Val::Str(c.clone()));
         }
         let mut d = BTreeMap::new();
-        d.insert("Clauses".to_string(), Val::Arr(e.clauses.iter().cloned().map(Val::Str).collect()));
+        d.insert(
+            "Clauses".to_string(),
+            Val::Arr(e.clauses.iter().cloned().map(Val::Str).collect()),
+        );
         d.insert("Type".to_string(), Val::Str(e.kind.clone()));
         if let Some(p) = &e.path {
             d.insert("Path".to_string(), Val::Str(p.clone()));
@@ -192,7 +207,11 @@ fn requirements_in(path: &Path) -> Vec<String> {
         .and_then(Val::as_dict)
         .and_then(|d| d.get("Requirements"))
         .and_then(Val::as_arr)
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -227,8 +246,11 @@ pub fn migrate() {
     let entries: Vec<Entry> = allowed
         .into_iter()
         .filter_map(|(name, hv)| {
-            let hashes: Vec<String> =
-                hv.as_arr()?.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+            let hashes: Vec<String> = hv
+                .as_arr()?
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
             if hashes.is_empty() {
                 return None;
             }
@@ -236,16 +258,25 @@ pub fn migrate() {
             Some(Entry {
                 clauses: hashes.iter().map(|h| format!("cdhash H\"{h}\"")).collect(),
                 name,
-                kind: m.and_then(|m| mstr(m, "Type")).unwrap_or_else(|| "hash".into()),
+                kind: m
+                    .and_then(|m| mstr(m, "Type"))
+                    .unwrap_or_else(|| "hash".into()),
                 path: m.and_then(|m| mstr(m, "Path")),
                 resolved: m.and_then(|m| mstr(m, "Resolved")),
-                added: m
-                    .and_then(|m| m.get("Added"))
-                    .and_then(|v| if let Val::Date(x) = v { Some(*x) } else { None }),
+                added: m.and_then(|m| m.get("Added")).and_then(|v| {
+                    if let Val::Date(x) = v {
+                        Some(*x)
+                    } else {
+                        None
+                    }
+                }),
             })
         })
         .collect();
     if save_own(&entries).is_ok() {
-        eprintln!("amfi: migrated {} entries from the legacy preference domain", entries.len());
+        eprintln!(
+            "amfi: migrated {} entries from the legacy preference domain",
+            entries.len()
+        );
     }
 }
