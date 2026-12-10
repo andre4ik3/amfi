@@ -59,6 +59,9 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    # for the CLI
+    environment.systemPackages = [ cfg.package ];
+
     launchd.daemons.amfi = {
       serviceConfig = {
         Label = "dev.andre4ik3.amfi";
