@@ -1,7 +1,7 @@
 use crate::amfid::CS_ENFORCEMENT_ENABLED;
 use crate::apply::apply;
 use crate::cf::{self, Val};
-use crate::{codesign, config, prefs, sys};
+use crate::{codesign, config, sys};
 use chrono::Utc;
 use clap::{ArgGroup, Args, Parser, Subcommand};
 use std::path::{Path, PathBuf};
@@ -207,16 +207,6 @@ pub fn status() -> anyhow::Result<()> {
         yesno(*CS_ENFORCEMENT_ENABLED)
     );
 
-    let owner = prefs::owner()?;
-    println!(
-        "preference file               {}",
-        match &owner {
-            None => "absent".to_string(),
-            Some(m) if m == prefs::MANAGED_BY => "owned by amfi".to_string(),
-            Some(other) => format!("owned by {other} (not amfi)"),
-        }
-    );
-
     let daemon = if daemon_loaded() {
         "running"
     } else {
@@ -236,7 +226,7 @@ pub fn status() -> anyhow::Result<()> {
         let gate = amfid.is_running_internal_build()? == 1;
         let unsafe_off = amfid.allow_unsafe_dynamic_linking()? == 0;
         let has_policy = amfid.restricted_requirement()? != 0;
-        let live = gate && unsafe_off && has_policy && owner.as_deref() == Some(prefs::MANAGED_BY);
+        let live = gate && unsafe_off && has_policy;
         println!("amfid pid                     {}", amfid.pid());
         println!("amfid honouring policy        {}", yesno(gate));
         println!(

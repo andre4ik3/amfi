@@ -33,13 +33,13 @@ fn _ivar_offset(name: &CStr) -> u64 {
         .offset() as u64
 }
 
-pub static OFFSET_RESTRICTED_REQUIREMENT: LazyLock<u64> =
+static OFFSET_RESTRICTED_REQUIREMENT: LazyLock<u64> =
     LazyLock::new(|| _ivar_offset(c"_restrictedRequirement"));
 
-pub static OFFSET_ALLOW_UNSAFE_DYNAMIC_LINKING: LazyLock<u64> =
+static OFFSET_ALLOW_UNSAFE_DYNAMIC_LINKING: LazyLock<u64> =
     LazyLock::new(|| _ivar_offset(c"_allowUnsafeDynamicLinking"));
 
-pub static OFFSET_IS_RUNNING_INTERNAL_BUILD: LazyLock<u64> =
+static OFFSET_IS_RUNNING_INTERNAL_BUILD: LazyLock<u64> =
     LazyLock::new(|| _ivar_offset(c"_isRunningInternalBuild"));
 
 pub static SHARED_MANAGER_SLOT: LazyLock<u64> = LazyLock::new(|| {
@@ -182,11 +182,17 @@ impl Amfid {
     }
 
     pub fn set_running_internal_build(&self, value: u8) -> anyhow::Result<()> {
-        let addr = self.manager + *OFFSET_IS_RUNNING_INTERNAL_BUILD;
         if self.is_running_internal_build()? == value {
             return Ok(());
         }
-        let kr = unsafe { mach_vm_write(self.task, addr, &value as *const u8 as usize, 1) };
+        let kr = unsafe {
+            mach_vm_write(
+                self.task,
+                self.manager + *OFFSET_IS_RUNNING_INTERNAL_BUILD,
+                &value as *const u8 as usize,
+                1,
+            )
+        };
         anyhow::ensure!(
             kr == KERN_SUCCESS,
             "write to amfid failed: {}",

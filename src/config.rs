@@ -8,9 +8,13 @@
 //! gate, same as `/Library/LaunchDaemons`.
 
 use crate::cf::{self, Val};
+use anyhow::Context;
+use atomicwrites::{AllowOverwrite, AtomicFile};
 use std::collections::BTreeMap;
 use std::ffi::CStr;
-use std::os::unix::fs::MetadataExt;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
 pub const DIR: &str = "/Library/AMFI/Exceptions";
@@ -188,9 +192,18 @@ fn save_own(entries: &[Entry]) -> anyhow::Result<()> {
         ("Requirements", Val::Arr(requirements)),
         ("Entries", Val::Dict(meta)),
     ]);
+
     let xml =
         cf::plist_to_xml(&root).ok_or_else(|| anyhow::anyhow!("cannot serialize amfi.plist"))?;
-    crate::util::write_atomic(Path::new(OWN), &xml, 0o644)
+
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true).mode(0o644);
+
+    AtomicFile::new(OWN, AllowOverwrite)
+        .write_with_options(|f| f.write_all(&xml), options)
+        .context("while saving file")?;
+
+    Ok(())
 }
 
 /// Read a plist file.

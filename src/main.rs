@@ -7,8 +7,8 @@ mod config;
 mod daemon;
 mod prefs;
 mod sys;
-mod util;
 
+use crate::codesign::CS_DEFAULT_REQUIREMENT;
 use clap::Parser;
 use cli::{Cli, Cmd};
 
@@ -66,10 +66,9 @@ fn hashes(path: &std::path::Path) -> anyhow::Result<()> {
 
 /// Diagnostic: print the stock requirement and the compiled requirement for it.
 fn requirement() -> anyhow::Result<()> {
-    let stock = codesign::stock_requirement()?;
-    println!("stock:    {stock}");
+    println!("stock:    {}", *CS_DEFAULT_REQUIREMENT);
     let clauses = codesign::cdhash_clauses(&std::env::current_exe()?)?;
-    let compiled = codesign::compile_requirement(&stock, &clauses)?;
+    let compiled = codesign::compile_requirement(&clauses)?;
     println!("compiled: {compiled}");
     Ok(())
 }

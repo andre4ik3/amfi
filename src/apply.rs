@@ -16,13 +16,6 @@ pub struct Applied {
     pub clause_count: usize,
 }
 
-/// The compiled requirement for the current config — used to detect no-op
-/// re-asserts without touching amfid.
-pub fn requirement() -> anyhow::Result<String> {
-    let clauses = config::all_clauses();
-    codesign::compile_requirement(&codesign::stock_requirement()?, &clauses)
-}
-
 /// Reconcile, restarting amfid if a stably running instance will not adopt.
 /// Used by the CLI and the daemon's config path.
 pub fn apply() -> anyhow::Result<Applied> {
@@ -37,7 +30,7 @@ pub fn reassert() -> anyhow::Result<Applied> {
 
 fn reconcile(may_restart: bool) -> anyhow::Result<Applied> {
     let clauses = config::all_clauses();
-    let requirement = codesign::compile_requirement(&codesign::stock_requirement()?, &clauses)?;
+    let requirement = codesign::compile_requirement(&clauses)?;
     prefs::write(&requirement)?;
 
     // A fresh amfid (just booted or restarted) adopts directly.

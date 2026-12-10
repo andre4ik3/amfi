@@ -7,42 +7,33 @@
 
 use crate::cf::{self, Val};
 use crate::sys::utimes;
-use crate::util;
+use anyhow::Context;
+use atomicwrites::{AllowOverwrite, AtomicFile};
 use std::ffi::CStr;
-use std::fs;
-use std::path::Path;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 
 pub const PREFS_PATH: &str = "/Library/Preferences/com.apple.security.coderequirements.plist";
 pub const C_PREFS_PATH: &CStr = c"/Library/Preferences/com.apple.security.coderequirements.plist";
-/// Value of the `ManagedBy` key marking the file as owned by this tool.
-pub const MANAGED_BY: &str = "dev.andre4ik3.amfi";
-
-/// The tool that owns the preference file, or `None` if it does not exist.
-pub fn owner() -> anyhow::Result<Option<String>> {
-    let path = Path::new(PREFS_PATH);
-    if !path.exists() {
-        return Ok(None);
-    }
-    let bytes = fs::read(path)?;
-    let val = cf::plist_from_bytes(&bytes)
-        .ok_or_else(|| anyhow::anyhow!("{PREFS_PATH}: not a readable plist"))?;
-    Ok(val
-        .as_dict()
-        .and_then(|d| d.get("ManagedBy"))
-        .and_then(Val::as_str)
-        .map(str::to_string))
-}
 
 /// Atomically write the preference file with the given requirement.
 pub fn write(requirement: &str) -> anyhow::Result<()> {
     let dict = Val::dict([
-        ("ManagedBy", MANAGED_BY.into()),
         ("Entitlements", requirement.into()),
         ("AllowUnsafeDynamicLinking", false.into()),
     ]);
     let xml = cf::plist_to_xml(&dict)
         .ok_or_else(|| anyhow::anyhow!("cannot serialize the preference plist"))?;
-    util::write_atomic(Path::new(PREFS_PATH), &xml, 0o644)
+
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true).mode(0o644);
+
+    AtomicFile::new(PREFS_PATH, AllowOverwrite)
+        .write_with_options(|f| f.write_all(&xml), options)
+        .context("while saving file")?;
+
+    Ok(())
 }
 
 /// Touch the file so launchd's watch pokes amfid to reload it.

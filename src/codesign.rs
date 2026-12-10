@@ -5,6 +5,7 @@
 //! crate; three symbols it does not bind (signing-info extraction and the
 //! requirement-to-string call) are declared below.
 
+use crate::amfid::REQUIREMENTS_MANAGER;
 use anyhow::Context;
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, TCFType};
@@ -17,13 +18,15 @@ use core_foundation_sys::dictionary::CFDictionaryRef;
 use core_foundation_sys::string::CFStringRef;
 use objc2::encode::{Encoding, RefEncode};
 use objc2::msg_send;
-use objc2::runtime::{AnyClass, AnyObject};
+use objc2::runtime::AnyObject;
 use security_framework::os::macos::code_signing::{Flags, SecRequirement, SecStaticCode};
 use security_framework_sys::code_signing::{
     SecRequirementRef, SecStaticCodeCheckValidity, SecStaticCodeRef,
 };
+use std::iter::once;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::LazyLock;
 
 /// The opaque `struct __SecRequirement` that `-restrictedRequirement` returns,
 /// modeled only so objc2 can verify the message's return encoding
@@ -106,49 +109,32 @@ pub fn cdhashes(path: &Path) -> anyhow::Result<Vec<String>> {
     Ok(out)
 }
 
-/// amfid's stock restricted requirement, read live from this process's own
-/// singleton rather than hardcoded (it changes with the OS).
-pub fn stock_requirement() -> anyhow::Result<String> {
-    unsafe {
-        let cls = AnyClass::get(c"AMFIRequirementsManager")
-            .ok_or_else(|| anyhow::anyhow!("AMFIRequirementsManager not found"))?;
-        let mgr: *mut AnyObject = msg_send![cls, sharedManager];
-        anyhow::ensure!(!mgr.is_null(), "sharedManager returned nil");
-        let req: *mut SecRequirementStruct = msg_send![mgr, restrictedRequirement];
-        let req = req as SecRequirementRef;
-        anyhow::ensure!(
-            !req.is_null(),
-            "no stock restricted requirement — unsupported macOS build"
-        );
-        let mut s: CFStringRef = std::ptr::null();
-        let st = SecRequirementCopyString(req, 0, &mut s);
-        anyhow::ensure!(
-            st == 0 && !s.is_null(),
-            "cannot read stock requirement ({st})"
-        );
-        Ok(CFString::wrap_under_create_rule(s).to_string())
-    }
-}
+pub static CS_DEFAULT_REQUIREMENT: LazyLock<String> = LazyLock::new(|| unsafe {
+    let mgr: *mut AnyObject = msg_send![*REQUIREMENTS_MANAGER, sharedManager];
+    assert!(!mgr.is_null(), "sharedManager returned nil");
+    let req: *mut SecRequirementStruct = msg_send![mgr, restrictedRequirement];
+    let req = req as SecRequirementRef;
+    assert!(!req.is_null(), "no stock restricted requirement");
+    let mut s: CFStringRef = std::ptr::null();
+    let st = SecRequirementCopyString(req, 0, &mut s);
+    assert!(
+        st == 0 && !s.is_null(),
+        "cannot read stock requirement ({st})"
+    );
+    CFString::wrap_under_create_rule(s).to_string()
+});
 
 /// Build `(<stock>) or (clause) or (clause) …` from code-requirement clauses,
 /// validating each clause compiles on its own (which also blocks injection) so
 /// one bad clause from a drop-in file is skipped rather than breaking the whole
 /// policy. The combined requirement is proven to compile before it is returned.
-pub fn compile_requirement(stock: &str, clauses: &[String]) -> anyhow::Result<String> {
-    let mut text = format!("({stock})");
-    for clause in clauses {
-        let clause = clause.trim();
-        if clause.is_empty() {
-            continue;
-        }
-        let wrapped = format!("({clause})");
-        if compiles(&wrapped).is_err() {
-            log::warn!("skipping requirement clause that does not compile: {clause}");
-            continue;
-        }
-        text.push_str(" or ");
-        text.push_str(&wrapped);
-    }
+pub fn compile_requirement(clauses: &[String]) -> anyhow::Result<String> {
+    let entries: Vec<_> = once(&*CS_DEFAULT_REQUIREMENT)
+        .chain(clauses.iter())
+        .map(|req| format!("({req})"))
+        .collect();
+
+    let text = entries.join(" or ");
     compiles(&text)?;
     Ok(text)
 }
@@ -161,7 +147,7 @@ pub fn compiles(requirement: &str) -> anyhow::Result<()> {
 }
 
 /// The cdhash clauses for a signed path (bundle main executable or Mach-O file).
-pub fn cdhash_clauses(path: &std::path::Path) -> anyhow::Result<Vec<String>> {
+pub fn cdhash_clauses(path: &Path) -> anyhow::Result<Vec<String>> {
     Ok(cdhashes(path)?
         .iter()
         .map(|h| format!("cdhash H\"{h}\""))

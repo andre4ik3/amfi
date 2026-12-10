@@ -4,9 +4,9 @@
 //! exit, so each new instance starts with the gate at zero; re-poking it on
 //! NOTE_EXIT effectively pins a poked amfid.
 
-use crate::apply;
 use crate::config;
 use crate::sys::*;
+use crate::{apply, codesign};
 use std::ffi::CStr;
 
 pub fn run() -> anyhow::Result<()> {
@@ -84,7 +84,8 @@ pub fn run() -> anyhow::Result<()> {
 /// same amfid). `restart` lets a stuck, stably-running amfid be restarted; it is
 /// false on the amfid-exit path, where amfid is already fresh.
 fn reconcile(restart: bool, last_req: &mut Option<String>, last_pid: &mut i32) {
-    let req = match apply::requirement() {
+    let clauses = config::all_clauses();
+    let req = match codesign::compile_requirement(&clauses) {
         Ok(r) => r,
         Err(e) => return log::error!("cannot compile requirement: {e}"),
     };
