@@ -4,3 +4,4 @@
 book/
 pkg/PlugIns/SIPCheck.bundle/
 !pkg/PlugIns/SIPCheck.bundle/Contents/Info.plist
+!pkg/PlugIns/SIPCheck.bundle/Contents/Resources
