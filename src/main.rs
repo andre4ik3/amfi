@@ -7,7 +7,7 @@ mod daemon;
 mod prefs;
 mod sys;
 
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use cli::{Cli, Cmd};
 
 fn main() -> anyhow::Result<()> {
@@ -23,5 +23,10 @@ fn main() -> anyhow::Result<()> {
         Cmd::Daemon => daemon::run(),
         Cmd::Hash { path } => cli::hash(&path),
         Cmd::Nop => Ok(()),
+        Cmd::Completions { shell } => {
+            let mut cmd = Cli::command();
+            clap_complete::generate(shell, &mut cmd, "amfi", &mut std::io::stdout());
+            Ok(())
+        }
     }
 }

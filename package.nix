@@ -1,6 +1,7 @@
 {
   lib,
   rustPlatform,
+  installShellFiles,
 }:
 
 let
@@ -15,6 +16,13 @@ rustPlatform.buildRustPackage {
     name = "amfi-source";
   };
   cargoLock.lockFile = ./Cargo.lock;
+  nativeBuildInputs = [ installShellFiles ];
+  postInstall = ''
+    installShellCompletion --cmd amfi \
+      --zsh  <("$out/bin/amfi" completions zsh) \
+      --bash <("$out/bin/amfi" completions bash) \
+      --fish <("$out/bin/amfi" completions fish)
+  '';
   meta = {
     inherit (cargo.package) description;
     mainProgram = "amfi";

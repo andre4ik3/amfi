@@ -5,6 +5,7 @@ use crate::{config, sys};
 use anyhow::Context;
 use chrono::Utc;
 use clap::{Args, Parser, Subcommand};
+use clap_complete::Shell;
 use colored::Colorize;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -83,6 +84,12 @@ pub enum Cmd {
     Hash {
         /// A bundle or Mach-O file
         path: PathBuf,
+    },
+    /// Generate shell completions
+    #[command(hide = true)]
+    Completions {
+        /// The shell to generate completions for
+        shell: Shell,
     },
 }
 

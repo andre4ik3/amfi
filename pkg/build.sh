@@ -7,13 +7,23 @@ VERSION=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
 OUT=build/pkg
 ROOT="$OUT/root"
 rm -rf "$OUT"
-mkdir -p "$ROOT/usr/local/bin" "$ROOT/Library/LaunchDaemons" "$ROOT/Library/AMFI/Exceptions"
+mkdir -p \
+  "$ROOT/usr/local/bin" \
+  "$ROOT/usr/local/share/bash-completion/completions" \
+  "$ROOT/usr/local/share/zsh/site-functions" \
+  "$ROOT/usr/local/share/fish/vendor_completions.d" \
+  "$ROOT/Library/AMFI/Exceptions" \
+  "$ROOT/Library/LaunchDaemons"
 
 cargo build --release
 install -m 0755 target/release/amfi "$ROOT/usr/local/bin/amfi"
 codesign --force --sign "${CODESIGN_ID:--}" "$ROOT/usr/local/bin/amfi"
 install -m 0644 pkg/dev.andre4ik3.amfi.plist "$ROOT/Library/LaunchDaemons/dev.andre4ik3.amfi.plist"
 chmod 0755 "$ROOT/Library/AMFI" "$ROOT/Library/AMFI/Exceptions"
+
+target/release/amfi completions bash > "$ROOT/usr/local/share/bash-completion/completions/amfi.bash"
+target/release/amfi completions fish > "$ROOT/usr/local/share/fish/vendor_completions.d/amfi.fish"
+target/release/amfi completions zsh > "$ROOT/usr/local/share/zsh/site-functions/_amfi"
 
 pkgbuild --root "$ROOT" --scripts pkg/scripts \
     --identifier dev.andre4ik3.amfi --version "$VERSION" \
