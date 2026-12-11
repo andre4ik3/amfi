@@ -76,15 +76,15 @@ in
     services.amfi.requirements = map (hash: ''cdhash H"${hash}"'') cfg.hashes;
 
     launchd.daemons.amfi = {
+      command = lib.escapeShellArgs [
+        (lib.getExe cfg.package)
+        "daemon"
+      ];
       serviceConfig = {
         Label = "dev.andre4ik3.amfi";
         KeepAlive = true;
         RunAtLoad = true;
         ProcessType = "Interactive";
-        ProgramArguments = [
-          (lib.getExe cfg.package)
-          "daemon"
-        ];
       };
     };
 
