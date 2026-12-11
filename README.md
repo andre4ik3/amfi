@@ -26,12 +26,37 @@ things:
 - Ensuring that Apple's default requirements for Apple-signed, entitled code,
   remain (to not break normal 3rd-party signed code)
 
+### Why not `amfi_get_out_of_my_way=1`?
+
+Because it disables AMFI *completely*, allowing *any process* to have *any*
+private entitlement, with no barriers at all. Furthermore, since it marks all
+processes as platform, it can cause unintended breakages, such as crashes in
+[Chromium] and [Firefox]:
+
+> In macOS 12.3, Task ports for Platform processes became immovable. With
+> amfi_get_out_of_my_way=1 set, all processes are Platform so all task ports
+> are immutable. Developers use amfi_get_out_of_my_way=1 at their own risk.
+
+While the above issue can be fixed by also using `ipc_control_port_options=0`,
+it underscores the fact that marking all processes as platform binaries is not
+a good idea, both from a security perspective of controlling access to private
+entitlements, as well as a stability perspective of avoiding Apple adding
+future defence-in-depth mitigations to platform binaries.
+
 ## Requirements
 
 Of course, it needs at the very least [System Integrity Protection][SIP]
 debugging restrictions disabled:
 
-```
+> [!CAUTION]
+> **Disabling System Integrity Protection weakens the security of your
+> computer.** With System Integrity Protection disabled, the security of your
+> computer is downgraded to that of a regular Windows or Linux system, meaning
+> **_you alone_ become responsible** for all software that runs on your
+> computer and what it does, including malware.
+
+```bash
+# from recoveryOS
 csrutil enable --without debug
 ```
 
@@ -77,8 +102,7 @@ There is also a Nix-Darwin module, that you can include and use like this:
     requirements = [
       ''identifier = com.example.myapp'' # any binary with this ID is allowed (bad idea..)
       ''anchor trusted'' # any binary signed by *any* trusted cert is allowed (also bad idea..)
-      # any arbitrary code requirementinstaller 
-      # 
+      # any arbitrary code requirement
     ];
   };
 }
@@ -90,6 +114,8 @@ There is also a Nix-Darwin module, that you can include and use like this:
 
 [amfi-allow]: https://github.com/Lakr233/amfi-allow
 [code requirements]: https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/RequirementLang/RequirementLang.html
+[Chromium]: https://issues.chromium.org/issues/40212895#comment18
+[Firefox]: https://bugzilla.mozilla.org/show_bug.cgi?id=1752507#c9
 [SIP]: https://developer.apple.com/documentation/security/disabling-and-enabling-system-integrity-protection
 [Unlicense]: https://unlicense.org/
 [^1]: `/Library/Preferences/com.apple.security.coderequirements.plist`
